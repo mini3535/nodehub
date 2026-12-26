@@ -12,10 +12,11 @@ def bundle(out: Path, version: str) -> None:
         ".dockerignore", ".gitignore", ".env.example", ".github/workflows/*.yml",
         "Dockerfile", "compose.yaml", "deploy/Dockerfile.release", "deploy/nodehub.service",
         "deploy/Caddyfile", "deploy/data/.keep", "docs/*.md", "docs/images/*.png",
-        "examples/nodes.yaml", "internal/**/*.go", "scripts/*.sh", "scripts/*.py", "scripts/*.command",
+        "examples/nodes.yaml", "internal/**/*.go", "cmd/browser/*.go", "scripts/*.sh", "scripts/*.py", "scripts/*.command",
         "scripts/loadcheck/*.go", "web/index.html", "web/tsconfig.json", "web/package*.json",
         "web/vite.config.ts", "web/.prettierrc.json", "web/src/*.ts", "web/src/*.vue",
         "web/src/*.css", "web/public/*.svg", "web/tests/*.mjs",
+        "web/pages.config.ts", "web/site/*.html", "web/site/*.ts", "web/site/*.vue", "web/site/*.js", "web/site/*.css",
     ]
     files = sorted({f for pattern in patterns for f in Path('.').glob(pattern)})
     with zipfile.ZipFile(out / f"{name}-source.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:

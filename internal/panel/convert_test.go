@@ -23,7 +23,7 @@ const convertBeta = "vless://12345678-1234-4234-9234-000000000745@two.example.in
 func convertInput(format, text string) Request {
 	return Request{Text: text, Name: "Desk", Sub: catalog.Subscription{Name: "share-" + format, Format: format, PolicyID: "select"}}
 }
-func checkPreview(t *testing.T, h *harness, in Request) conversion {
+func checkPreview(t *testing.T, h *harness, in Request) catalog.Conversion {
 	t.Helper()
 	in.Rev = h.st.read().Rev
 	raw := h.call("/api/convert/preview", in, 200)
@@ -32,7 +32,7 @@ func checkPreview(t *testing.T, h *harness, in Request) conversion {
 			t.Fatal("sensitive material present in preview")
 		}
 	}
-	var c conversion
+	var c catalog.Conversion
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}

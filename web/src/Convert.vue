@@ -21,7 +21,7 @@ import {
   LoaderCircle,
 } from '@lucide/vue'
 import {
-  api,
+  api as panelAPI,
   data,
   busy,
   session,
@@ -39,6 +39,9 @@ import {
   type Format,
 } from './ui'
 
+const props = defineProps<{ local?: typeof panelAPI }>()
+const api = props.local ?? panelAPI
+const local = Boolean(props.local)
 type Target = { key: string; title: string; format: Format; device: string; note: string }
 const clients: Target[] = [
   {
@@ -105,6 +108,13 @@ const clients: Target[] = [
     note: '每个节点一行，可复制后粘贴到支持对应协议的客户端。',
   },
 ]
+const localNotes: Record<string, string> = {
+  full: '下载完整 YAML 后在客户端导入本地配置。已有分流规则时可选择「仅节点 Provider」。',
+  provider: '只生成 proxies 列表。将文件保存到客户端配置目录，用本地 proxy-providers 引用。',
+  singbox: '生成 sing-box JSON，包含节点选择器和本机混合代理端口 2080。',
+  base64: '将编码后的分享链接保存为文本文件，请确认目标客户端支持对应格式。',
+  links: '每个节点一行，可直接复制到支持对应协议的客户端。',
+}
 const sample = [
   'vless://12345678-1234-4234-9234-000000000745@edge.example.invalid:1443?encryption=none&flow=xtls-rprx-vision&fp=chrome&pbk=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY&security=reality&sid=0123abcd&sni=cdn.example.invalid&spx=%2Fdemo&type=tcp#东京%20·%20自建',
   'ss://YWVzLTEyOC1nY206ZXhhbXBsZQ@relay.example.invalid:8443#新加坡%20·%20备用',
@@ -197,7 +207,7 @@ const remote = computed(() => {
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(first)) return result
   lines.forEach((line, i) => {
     const s = line.trim()
-    if (!/^https:\/\//i.test(s)) return
+    if (!/^https:\/\//i.test(s) && !(local && /^http:\/\//i.test(s))) return
     try {
       result.push({ line: i + 1, host: new URL(s).hostname })
     } catch {
@@ -339,7 +349,12 @@ function payload() {
   }
 }
 async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'reload') {
-  if (waiting.value || missing.value) return
+  if (
+    waiting.value ||
+    missing.value ||
+    (local && (needsRead.value || action === 'issue' || action === 'reload'))
+  )
+    return
   const rev = data.value.rev
   pending.value = action
   error.value = ''
@@ -451,8 +466,9 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
   <div class="converter">
     <div class="page-head">
       <div>
-        <h1>订阅转换</h1>
-        <p class="muted">将自建节点或已有订阅转换为客户端配置</p>
+        <h1>{{ local ? '节点转换' : '订阅转换' }}</h1>
+        <p v-if="local" class="muted">把自建节点转成 Clash、OpenClash 或 sing-box 可导入的配置文件</p>
+        <p v-else class="muted">将自建节点或已有订阅转换为客户端配置</p>
       </div>
       <button class="secondary" :disabled="waiting" @click="useSample">
         <FlaskConical />
@@ -463,8 +479,8 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
       <section class="panel stack source-card">
         <div class="row wrap step-title">
           <b class="step">1</b>
-          <h2>选择来源</h2>
-          <div class="source-tabs push">
+          <h2>{{ local ? '粘贴节点或导入文件' : '选择来源' }}</h2>
+          <div v-if="!local" class="source-tabs push">
             <button :aria-pressed="source === 'paste'" @click="source = 'paste'">粘贴链接</button>
             <button :aria-pressed="source === 'library'" @click="source = 'library'">节点库</button>
           </div>
@@ -476,8 +492,12 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
             spellcheck="false"
             autocapitalize="off"
             autocomplete="off"
-            aria-label="订阅地址或节点链接"
-            placeholder="粘贴节点分享链接或 HTTPS 订阅地址，每行一个。支持 Base64、Mihomo YAML、sing-box JSON，也可拖入文件。"
+            :aria-label="local ? '节点链接或配置' : '订阅地址或节点链接'"
+            :placeholder="
+              local
+                ? '每行粘贴一个节点分享链接，或将配置文件拖到这里。支持 Base64、Mihomo YAML 和 sing-box JSON。'
+                : '粘贴节点分享链接或 HTTPS 订阅地址，每行一个。支持 Base64、Mihomo YAML、sing-box JSON，也可拖入文件。'
+            "
             @dragover.prevent
             @drop.prevent="readFile($event.dataTransfer?.files?.[0])"
           ></textarea>
@@ -498,7 +518,11 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
             <small class="push" v-else>检测到 {{ remote.length }} 个订阅地址</small>
           </div>
 
-          <div v-if="remote.length" class="notice remote-note">
+          <div v-if="local && remote.length" class="notice remote-note" role="alert">
+            <ShieldCheck />
+            <div>浏览器版不会读取远程地址。请先下载订阅文件再导入，或使用自托管版。</div>
+          </div>
+          <div v-else-if="remote.length" class="notice remote-note">
             <ShieldCheck />
             <div>
               {{
@@ -580,9 +604,11 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
         <p class="target-note">
           <Info />
           {{
-            format === 'provider'
-              ? '只生成 proxies 列表，需通过已有配置的 proxy-providers 引用。'
-              : client.note
+            local
+              ? localNotes[format]
+              : format === 'provider'
+                ? '只生成 proxies 列表，需通过已有配置的 proxy-providers 引用。'
+                : client.note
           }}
         </p>
         <small v-if="format === 'full' && policy?.mode !== 'select'">
@@ -626,13 +652,13 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
       <section ref="panel" class="panel stack span2 results">
         <div class="row wrap step-title">
           <b class="step">3</b>
-          <h2>生成订阅</h2>
+          <h2>{{ local ? '导出配置' : '生成订阅' }}</h2>
           <button class="flat push" @click="clear">
             <Eraser />
             清空
           </button>
         </div>
-        <div class="subscription-meta">
+        <div v-if="!local" class="subscription-meta">
           <label class="field">
             订阅名称
             <input v-model="label" :placeholder="defaultName" maxlength="60" />
@@ -653,12 +679,12 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
           </label>
         </div>
         <div class="actions wrap convert-actions">
-          <button v-if="needsRead" class="primary" :disabled="missing" @click="operate('preview')">
+          <button v-if="!local && needsRead" class="primary" :disabled="missing" @click="operate('preview')">
             <Download />
             读取并预览
           </button>
           <button
-            v-else
+            v-else-if="!local"
             class="primary"
             :disabled="blocked || Boolean(preview?.blocked)"
             @click="operate('issue')"
@@ -666,7 +692,12 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
             <Link2 />
             生成订阅链接
           </button>
-          <button v-if="!needsRead" class="secondary" :disabled="missing" @click="operate('preview')">
+          <button
+            v-if="local || !needsRead"
+            :class="local ? 'primary' : 'secondary'"
+            :disabled="missing || (local && needsRead)"
+            @click="operate('preview')"
+          >
             <Eye />
             预览配置
           </button>
@@ -680,12 +711,13 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
           </button>
           <LoaderCircle v-if="pending" class="spin" />
         </div>
-        <small>
+        <small v-if="local">预览会隐藏凭据。下载和复制的配置包含完整凭据，请妥善保管。</small>
+        <small v-else>
           生成链接会{{
             session.demo ? '在本次演示中' : '在节点库中'
           }}保存节点并发布新订阅。预览、下载和复制不入库。文件及剪贴板含完整凭据。
         </small>
-        <div v-if="remote.length" class="notice">
+        <div v-if="remote.length && !local" class="notice">
           <Info />
           保存当前内容，不保留上游地址。设备刷新时读取最近发布的版本。
         </div>
@@ -701,7 +733,7 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
             <span class="badge neutral" v-if="preview.duplicates">去重 {{ preview.duplicates }}</span>
             <span class="badge neutral" v-if="preview.filtered">筛除 {{ preview.filtered }}</span>
             <span class="badge" v-if="preview.invalid">错误 {{ preview.invalid }}</span>
-            <small class="push" v-if="preview.count && !preview.blocked">
+            <small class="push" v-if="!local && preview.count && !preview.blocked">
               生成链接时新增 {{ preview.new }} 个，复用 {{ preview.count - preview.new }} 个
             </small>
           </div>
@@ -758,7 +790,8 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
     </fieldset>
     <div class="row wrap supported">
       <ShieldCheck />
-      <small>由当前 NodeHub 实例转换，不使用第三方转换服务。</small>
+      <small v-if="local">仅在当前浏览器处理，节点数据不会上传。</small>
+      <small v-else>由当前 NodeHub 实例转换，不使用第三方转换服务。</small>
       <small class="push">{{ Object.values(protocols).join(' · ') }}</small>
     </div>
   </div>

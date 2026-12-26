@@ -74,7 +74,7 @@ func (s *Store) preview(in Request) ([]Preview, error) {
 		if err != nil {
 			return nil, err
 		}
-		p := Preview{ID: id, Name: sub.Name, Format: sub.Format, Count: len(snap.Members), Diff: snap.Compare(prior), Devices: []string{}, Warnings: formatWarnings(*sub, d.Nodes)}
+		p := Preview{ID: id, Name: sub.Name, Format: sub.Format, Count: len(snap.Members), Diff: snap.Compare(prior), Devices: []string{}, Warnings: catalog.FormatWarnings(*sub, d.Nodes)}
 		if len(in.IDs) == 1 {
 			safe, err := catalog.Build(*sub, d.Nodes, d.Policies, true)
 			if err != nil {

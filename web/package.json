@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
+    "build:pages": "../scripts/pages.sh",
+    "test:pages": "node tests/pages.mjs",
     "check": "vue-tsc --noEmit",
     "test:browser": "node tests/browser.mjs",
     "format": "prettier --write src tests vite.config.ts index.html"

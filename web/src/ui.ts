@@ -148,11 +148,22 @@ export function startConversion(ids: string[] = [], text = '') {
   conversionStart.value = { ids: ids.slice(), text }
   go('convert')
 }
-export const theme = ref(localStorage.getItem('nh-theme') === 'dark' ? 'dark' : 'light')
+function initialTheme() {
+  try {
+    return localStorage.getItem('nh-theme') === 'dark' ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+export const theme = ref(initialTheme())
 export function setTheme(next: string) {
   theme.value = next
   document.documentElement.dataset.theme = next
-  localStorage.setItem('nh-theme', next)
+  try {
+    localStorage.setItem('nh-theme', next)
+  } catch {
+    // A storage-blocked browser can still run the standalone converter.
+  }
 }
 setTheme(theme.value)
 export function go(to: Page) {

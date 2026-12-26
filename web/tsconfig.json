@@ -20,6 +20,6 @@
   },
   "include": [
     "src/**/*.ts",
-    "src/**/*.vue"
+    "src/**/*.vue", "site/**/*.vue", "site/**/*.ts"
   ]
 }

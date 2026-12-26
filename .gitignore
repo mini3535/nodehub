@@ -19,3 +19,6 @@
 !.env.example
 /.release/
 /web/test-results/
+
+/web/dist-pages/
+/web/site/runtime/

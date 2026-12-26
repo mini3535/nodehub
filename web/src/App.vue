@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 import {
   PanelsTopLeft,
   Server,
@@ -21,8 +21,6 @@ import {
   LockKeyhole,
   KeyRound,
   Check,
-  TriangleAlert,
-  X,
   PanelLeftClose,
   PanelLeftOpen,
   ChevronDown,
@@ -53,7 +51,6 @@ import {
   dialog,
   openDialog,
   promptInfo,
-  toast,
   api,
   busy,
   failure,
@@ -67,6 +64,7 @@ import Nodes from './Nodes.vue'
 import Convert from './Convert.vue'
 import Library from './Library.vue'
 import DialogHost from './DialogHost.vue'
+import Feedback from './Feedback.vue'
 import { startError } from './ui'
 const items: { id: Page; icon: any; section?: string }[] = [
   { id: 'overview', icon: PanelsTopLeft, section: '工作空间' },
@@ -85,7 +83,6 @@ const folded = ref(localStorage.getItem('nh-folded') === '1'),
   setupKey = ref(''),
   show = ref(false),
   loginError = ref('')
-const confirmBox = ref<HTMLDialogElement>()
 const reachable = ref(true)
 let statusTimer = 0
 async function statusCheck() {
@@ -135,16 +132,6 @@ watch([page, dialog], () => {
   menu.value = ''
   if (dialog.value) mobileMenu.value = false
 })
-watch(promptInfo, async (value) => {
-  await nextTick()
-  if (value) confirmBox.value?.showModal()
-  else confirmBox.value?.close()
-})
-function accept() {
-  const p = promptInfo.value
-  promptInfo.value = null
-  p?.run()
-}
 async function signIn() {
   if (busy.value) return
   loginError.value = ''
@@ -419,34 +406,6 @@ function openSettings() {
       </main>
     </div>
     <DialogHost v-if="dialog" :key="dialog.kind + '-' + dialog.id" />
-    <dialog
-      ref="confirmBox"
-      class="modal confirm-box"
-      @cancel.prevent="promptInfo = null"
-      aria-labelledby="confirm-title"
-    >
-      <template v-if="promptInfo">
-        <div class="modal-head">
-          <h2 id="confirm-title">{{ promptInfo.title }}</h2>
-          <button class="icon" aria-label="关闭" @click="promptInfo = null"><X /></button>
-        </div>
-        <div class="modal-body">
-          <p class="confirm-text">{{ promptInfo.body }}</p>
-        </div>
-        <div class="modal-foot">
-          <button class="secondary" autofocus @click="promptInfo = null">取消</button>
-          <button :class="promptInfo.danger ? 'danger' : 'primary'" @click="accept">
-            {{ promptInfo.label }}
-          </button>
-        </div>
-      </template>
-    </dialog>
   </div>
-  <Teleport :to="dialog ? 'dialog.main-dialog' : 'body'" defer v-if="toast.text && !dialog">
-    <div class="toast" :class="{ failed: toast.bad }" role="status">
-      <TriangleAlert v-if="toast.bad" />
-      <Check v-else />
-      {{ toast.text }}
-    </div>
-  </Teleport>
+  <Feedback />
 </template>

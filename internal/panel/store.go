@@ -79,11 +79,7 @@ type Data struct {
 }
 
 func fresh() Data {
-	return Data{Rev: 1, Nodes: []catalog.Node{}, Groups: []catalog.Group{}, Servers: []catalog.Server{}, Subs: []catalog.Subscription{}, Devices: []Device{}, Events: []Event{}, Releases: []Release{}, Policies: []catalog.Policy{
-		{ID: "select", Name: "手动选择", Mode: "select", Default: "节点选择", Rules: []string{}},
-		{ID: "speed", Name: "自动选择", Mode: "url-test", Default: "节点选择", Rules: []string{}},
-		{ID: "backup", Name: "故障转移", Mode: "fallback", Default: "节点选择", Rules: []string{}},
-	}}
+	return Data{Rev: 1, Nodes: []catalog.Node{}, Groups: []catalog.Group{}, Servers: []catalog.Server{}, Subs: []catalog.Subscription{}, Devices: []Device{}, Events: []Event{}, Releases: []Release{}, Policies: catalog.DefaultPolicies()}
 }
 func (d *Data) event(action, detail string) {
 	d.Events = append([]Event{{time.Now().Unix(), action, detail}}, d.Events...)
