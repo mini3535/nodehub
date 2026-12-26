@@ -1,0 +1,14 @@
+# 仅开放设备下载。请替换为自己的域名。通过本机或 SSH 隧道管理。
+sub.example.org {
+    @subscription {
+        path /s/*
+        method GET HEAD
+    }
+    handle @subscription {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle {
+        respond 404
+    }
+    # 不为此域名开启访问日志。上游代理和 CDN 同样需要禁用请求路径日志和缓存。
+}

@@ -1,0 +1,27 @@
+name: nodehub
+services:
+  nodehub:
+    image: nodehub:0.1.1
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - nodehub-data:/data
+    environment:
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges=true
+    stop_grace_period: 15s
+    logging:
+      options:
+        max-size: 5m
+        max-file: "2"
+volumes:
+  nodehub-data:

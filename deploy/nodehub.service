@@ -1,0 +1,30 @@
+[Unit]
+Description=NodeHub subscription manager
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=nodehub
+StateDirectoryMode=0700
+UMask=0077
+Environment=ADDR=127.0.0.1:8787 DATA_DIR=/var/lib/nodehub REQUIRE_SETUP_KEY=true
+EnvironmentFile=-/etc/nodehub/nodehub.env
+ExecStart=/usr/local/bin/nodehub
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

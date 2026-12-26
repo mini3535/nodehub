@@ -1,0 +1,58 @@
+# 备份、升级与离线恢复
+
+从「系统设置 → 下载备份」获取一致的 SQLite 副本。NodeHub 使用 `VACUUM INTO` 生成它，运行中可以备份。副本含加密的节点库、登录密码哈希、订阅草稿、历史快照、设备授权和最近 150 条操作记录。浏览器会话在内存中，重启会要求重新登录。备份前为临时副本预留磁盘空间。
+
+## 把原始主密钥保存在另一个安全位置
+
+默认路径为数据目录中的 `master.key`。如果设置了 `KEY_FILE` 或 `-key-file`，以指定文件为准。下列命令任选一种，在可信主机上执行。目标目录应位于受保护的备份介质中，和数据库分开保管。
+
+```sh
+umask 077
+mkdir -p "$HOME/nodehub-keys"
+# 二进制，假设使用 ./data
+cp ./data/master.key "$HOME/nodehub-keys/master.key"
+# 或 Compose，在 compose.yaml 所在目录执行
+docker compose cp nodehub:/data/master.key "$HOME/nodehub-keys/master.key"
+# 或 systemd
+sudo install -m 0600 -o "$(id -u)" /var/lib/nodehub/master.key "$HOME/nodehub-keys/master.key"
+```
+
+密钥和数据库同时泄露会暴露节点凭据。密钥遗失则无法解密。不要在实例运行时只复制 `nodehub.db`，最近写入的数据可能仍在 WAL 文件中。
+
+## 先在隔离环境验证
+
+使用同版本的程序。下例中 `backup.db` 是从管理页下载的副本，`./restored` 必须尚不存在。原目录和备份都不会被覆盖。
+
+```sh
+./nodehub -restore ./backup.db -key-file "$HOME/nodehub-keys/master.key" -data ./restored
+./nodehub -addr 127.0.0.1:8788 -data ./restored -key-file "$HOME/nodehub-keys/master.key"
+```
+
+恢复程序会核对 SQLite 完整性、目录记录和历史快照解密。登录时使用**备份时**的管理员密码。确认草稿、线上版本和授权无误，再停掉测试实例。若备份较旧，请重新设置管理员密码，并检查旧快照里是否仍有已轮换的节点凭据。
+
+**默认撤销所有旧链接。** 恢复后可在「设备与访问」中重发。只有能够确认备份之后没有额外撤销、重发或权限变更时，才在恢复命令中加 `-keep-links`。该选项保留备份时的状态，已经撤销或已到期的链接仍失效。无法判断时沿用默认值。
+
+## 切换到恢复后的数据
+
+先暂停对外下载。直接运行时沿用上面的 `-data` 和 `-key-file`，修改为原端口即可。systemd 可将已验证的库和密钥安装到新状态目录，确保实际服务账号可读写数据库文件和目录。保留原目录，确认可用后再处理旧副本。
+
+Compose 可让镜像在宿主机受限目录中创建新库。以下示例假设使用未修改的镜像用户 `10001:10001`，对 rootless 环境按实际 UID 映射调整。请在独立的恢复目录中使用，先把备份和密钥复制为 `backup.db`、`master.key` 并限制读取权限。
+
+```sh
+mkdir -m 700 recovery
+sudo install -m 0600 -o 10001 -g 10001 backup.db recovery/backup.db
+sudo install -m 0600 -o 10001 -g 10001 master.key recovery/master.key
+sudo chown 10001:10001 recovery
+docker run --rm --network none -v "$PWD/recovery:/restore" nodehub:0.1.1 \
+  -restore /restore/backup.db -key-file /restore/master.key -data /restore/new
+sudo install -m 0600 -o 10001 -g 10001 recovery/master.key recovery/new/master.key
+```
+
+将 `compose.yaml` 中的 `nodehub-data:/data` 改为新目录的绝对路径挂载到 `/data`。保持旧卷不动，用 `docker compose up -d --no-build` 重建，核对后再恢复下载。示例把密钥放回新数据目录供自动读取，也可以只读单独挂载并设置 `KEY_FILE`。不要把恢复材料放进源码仓库或构建上下文。
+
+## 升级与回退
+
+升级前下载新备份、验证密钥、记录版本并保存旧程序和部署文件。使用同一个 Compose 项目名和数据卷，避免新目录导致空库。检查 `/healthz`、登录状态、节点数量、线上版本和授权。发布版本回退只切换设备下载的快照，不能恢复删除的节点或丢失的数据库。
+
+
+从 v0.1.0 升到 v0.1.1 可沿用原数据目录和密钥。新程序会保留旧快照、链接和撤销记录。旧程序无法处理新增的协议和输出格式。需要回到 v0.1.0 时，请使用升级前的备份并重新核对授权，避免用旧程序直接写入已升级的数据库。

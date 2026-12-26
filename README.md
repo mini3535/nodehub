@@ -1,0 +1,81 @@
+# NodeHub
+
+把自建节点转换为 Clash Verge Rev、OpenClash 等客户端可用的配置，或为每台设备生成能单独撤销的订阅链接。一个轻量服务同时管理节点库、转换、发布和备份。
+
+**v0.1.1** · 中文界面 · 单管理员 · Go 单进程 · SQLite · Apache-2.0
+
+![订阅转换](docs/images/convert.png)
+
+[手机转换页](docs/images/convert-mobile.png) · [节点管理](docs/images/nodes.png) · [手机布局](docs/images/mobile.png) · [深色主题](docs/images/dark.png) · [部署](docs/DEPLOY.md) · [客户端接入](docs/COMPATIBILITY.md) · [备份恢复](docs/BACKUP.md) · [验证结果](docs/VALIDATION.md)
+
+## 先试用
+
+下载适合本机的发行包并解压，在有 `nodehub` 文件的目录运行。
+
+```sh
+./nodehub -demo
+```
+
+打开 [本机订阅转换页](http://127.0.0.1:8787/#convert)，点「试用示例」。Apple 芯片的 Mac 也可以双击解压目录中的 `start-demo.command` 启动。演示只允许本机访问，含 28 个虚构节点、3 个分组、2 份已发布订阅。可以编辑、签发、撤销和回退，重启即重置。示例地址不能用于联网。演示无需密码，请勿录入真实凭据。
+
+## 把节点转成订阅
+
+1. 在「订阅转换」粘贴节点或 HTTPS 订阅地址，每行一个。也可选择节点库、拖入文件，或粘贴 Base64、Mihomo YAML、sing-box JSON。远程来源需点击「读取并预览」。
+2. 选择客户端与模板。Clash Verge Rev 和 OpenClash 可使用「手动选择」。路由器已维护本地规则时选「仅节点 Provider」。高级设置可按名称和协议筛选。
+3. **临时使用**可预览、下载或复制配置，节点库保持不变。**持续订阅**请先在系统设置填写设备能访问的 HTTPS 根地址，再点「生成订阅链接」。复制这次显示的链接，添加到客户端。生成时会保存选中的节点、发布独立订阅并签发设备授权。
+
+上游订阅按点击读取时的内容生成快照，不保存上游地址，不作定时同步。后续修改本地节点并重新发布，设备刷新原链接就能获得新版本。请把下载文件、剪贴板内容和订阅链接视作密码。详见[格式和使用场景](docs/COMPATIBILITY.md)。
+
+## 正式使用
+
+**二进制**在本机直接运行下列命令。首次访问时设置至少 12 个字符的管理员密码。正式库初始为空，无默认密码。固定好数据目录，保留其中的 `master.key`。
+
+```sh
+./nodehub -addr 127.0.0.1:8787 -data ./data
+```
+
+**Linux VPS** 可以在解压后的 Linux 发行包目录直接用 Compose。包内 Dockerfile 只复制预编译程序和许可文件，可离线构建。源码目录的 Dockerfile 则会从头编译前后端。
+
+```sh
+docker compose up -d --build
+docker compose exec nodehub /nodehub -show-setup-key
+```
+
+管理端默认只在服务器本机开放。建议通过 SSH 隧道访问，公开域名只开放设备下载。具体步骤和预构建镜像用法见[部署指南](docs/DEPLOY.md)。
+
+## 用分组维护多台设备
+
+1. 在「节点管理」手动录入已有节点，或用「批量导入」粘贴链接、选择 YAML，检查错误与重复项后确认。可使用 [示例数据](examples/nodes.yaml) 演练。
+2. 在「节点组」选择要给路由器使用的节点。节点组决定发哪些节点，分流策略决定客户端如何选节点。
+3. 新建电脑订阅，选「全部已启用节点」与「完整配置」。路由器若已有规则，另建一份「指定节点组」与「仅节点 Provider」订阅。
+4. 在「订阅管理」预览并发布。多选同时发布时，任意一份不通过都会保留原有线上版本。
+5. 为每台设备签发独立链接并立即复制。完整配置可直接订阅，Provider 需要在现有配置中引用，详见[示例](docs/COMPATIBILITY.md)。
+
+日常修改先保存为草稿。重新发布后，设备下一次刷新原链接就能获得更新。每份保留最近 10 个发布版本。**撤销只能阻止后续下载**，凭据泄露时还需在节点服务端更换凭据。
+
+## 当前范围
+
+| 功能 | v0.1.1 |
+| --- | --- |
+| 转换 | Mihomo 完整配置、仅节点 Provider、sing-box JSON、逐行分享链接和通用 Base64 |
+| 节点库 | VLESS、VMess、Trojan、AnyTLS、Shadowsocks、SOCKS5、Hysteria2、TUIC 的常用参数。支持卡片、列表、拖动排序、标签、分组、批量管理和本地字段检查 |
+| 策略与发布 | 手动选择、自动选择、故障转移、简易分流规则、脱敏预览、差异、快照回退 |
+| 访问与数据 | 设备授权、到期、重发、撤销、操作记录、加密存储、一致性备份和离线恢复 |
+| 服务器 | 登记资产和关联节点。v0.2 计划接入受管主机的自动部署、更新与回退 |
+
+面板只管理和转换配置，不转发代理流量。只有在转换页确认读取时，服务器才会访问指定的公网 HTTPS 订阅。不会执行导入文件里的远程引用。运行时无需安装 Node.js、Mihomo 或独立数据库。节点体检只检查本地配置。客户端的自动选择和故障转移会按策略自行检查网络。
+
+## 从源码构建
+
+用 Go 1.27、Node.js 24 和 npm，在项目根目录执行。先构建前端，再将静态资源嵌入 Go 程序。
+
+```sh
+(cd web && npm ci && npm run build)
+go test ./...
+go build -trimpath -ldflags='-s -w' -o bin/nodehub .
+./bin/nodehub -demo
+```
+
+运行 `./scripts/release.sh` 生成 Linux AMD64、Linux ARM64、macOS ARM64、源码包和 SHA-256 清单。详见[贡献指南](CONTRIBUTING.md)。
+
+[安全说明](SECURITY.md) · [版本记录](CHANGELOG.md) · [Apache-2.0](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.txt)

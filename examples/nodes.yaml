@@ -1,0 +1,30 @@
+# 仅用于界面演示和离线配置测试。所有主机均使用保留域名。
+proxies:
+  - {"name": "香港 · 中环 01", "type": "vless", "server": "hk01.example.invalid", "port": 443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000001", "tls": true, "servername": "hk01.example.invalid", "network": "tcp"}
+  - {"name": "日本 · 东京 01", "type": "hysteria2", "server": "jp01.example.invalid", "port": 8443, "udp": true, "password": "example-only-2", "sni": "jp01.example.invalid", "alpn": ["h3"]}
+  - {"name": "新加坡 · 滨海湾 01", "type": "ss", "server": "sg01.example.invalid", "port": 1443, "udp": true, "password": "example-only-3", "cipher": "aes-128-gcm"}
+  - {"name": "美国 · 洛杉矶 01", "type": "vless", "server": "us01.example.invalid", "port": 443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000004", "tls": true, "servername": "us01.example.invalid", "network": "tcp"}
+  - {"name": "台湾 · 台北 01", "type": "tuic", "server": "tw01.example.invalid", "port": 443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000005", "password": "example-only-5", "sni": "tw01.example.invalid", "alpn": ["h3"], "congestion-controller": "bbr"}
+  - {"name": "韩国 · 首尔 01", "type": "socks5", "server": "kr01.example.invalid", "port": 1080, "udp": true}
+  - {"name": "英国 · 伦敦 01", "type": "vless", "server": "uk01.example.invalid", "port": 443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000007", "tls": true, "servername": "uk01.example.invalid", "network": "tcp"}
+  - {"name": "德国 · 法兰克福 01", "type": "ss", "server": "de01.example.invalid", "port": 8443, "udp": true, "password": "example-only-8", "cipher": "aes-128-gcm"}
+  - {"name": "法国 · 巴黎 01", "type": "vless", "server": "fr01.example.invalid", "port": 1443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000009", "tls": true, "servername": "fr01.example.invalid", "network": "tcp"}
+  - {"name": "加拿大 · 温哥华 01", "type": "ss", "server": "ca01.example.invalid", "port": 443, "udp": true, "password": "example-only-10", "cipher": "aes-128-gcm"}
+  - {"name": "澳大利亚 · 悉尼 01", "type": "vless", "server": "au01.example.invalid", "port": 443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000011", "tls": true, "servername": "au01.example.invalid", "network": "tcp"}
+  - {"name": "荷兰 · 阿姆斯特丹 01", "type": "vless", "server": "nl01.example.invalid", "port": 1080, "udp": true, "uuid": "12345678-1234-4234-9234-000000000012", "tls": true, "servername": "nl01.example.invalid", "network": "tcp"}
+  - {"name": "香港 · 九龙 02", "type": "hysteria2", "server": "hk02.example.invalid", "port": 443, "udp": true, "password": "example-only-13", "sni": "hk02.example.invalid", "alpn": ["h3"]}
+  - {"name": "日本 · 大阪 02", "type": "vless", "server": "jp02.example.invalid", "port": 8443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000014", "tls": true, "servername": "jp02.example.invalid", "network": "tcp"}
+  - {"name": "新加坡 · 樟宜 02", "type": "vless", "server": "sg02.example.invalid", "port": 1443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000015", "tls": true, "servername": "sg02.example.invalid", "network": "tcp"}
+  - {"name": "美国 · 圣何塞 02", "type": "ss", "server": "us02.example.invalid", "port": 443, "udp": true, "password": "example-only-16", "cipher": "aes-128-gcm"}
+  - {"name": "台湾 · 新北 02", "type": "vless", "server": "tw02.example.invalid", "port": 443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000017", "tls": true, "servername": "tw02.example.invalid", "network": "tcp"}
+  - {"name": "韩国 · 釜山 02", "type": "vless", "server": "kr02.example.invalid", "port": 1080, "udp": true, "uuid": "12345678-1234-4234-9234-000000000018", "tls": true, "servername": "kr02.example.invalid", "network": "tcp"}
+  - {"name": "英国 · 曼彻斯特 02", "type": "socks5", "server": "uk02.example.invalid", "port": 1080, "udp": true}
+  - {"name": "德国 · 柏林 02", "type": "ss", "server": "de02.example.invalid", "port": 8443, "udp": true, "password": "example-only-20", "cipher": "aes-128-gcm"}
+  - {"name": "法国 · 马赛 02", "type": "vless", "server": "fr02.example.invalid", "port": 1443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000021", "tls": true, "servername": "fr02.example.invalid", "network": "tcp"}
+  - {"name": "加拿大 · 多伦多 02", "type": "vless", "server": "ca02.example.invalid", "port": 443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000022", "tls": true, "servername": "ca02.example.invalid", "network": "tcp"}
+  - {"name": "澳大利亚 · 墨尔本 02", "type": "hysteria2", "server": "au02.example.invalid", "port": 443, "udp": true, "password": "example-only-23", "sni": "au02.example.invalid", "alpn": ["h3"]}
+  - {"name": "荷兰 · 鹿特丹 02", "type": "ss", "server": "nl02.example.invalid", "port": 1080, "udp": true, "password": "example-only-24", "cipher": "aes-128-gcm"}
+  - {"name": "香港 · 荃湾 03", "type": "vless", "server": "hk03.example.invalid", "port": 443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000025", "tls": true, "servername": "hk03.example.invalid", "network": "tcp"}
+  - {"name": "日本 · 札幌 03", "type": "vless", "server": "jp03.example.invalid", "port": 8443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000026", "tls": true, "servername": "jp03.example.invalid", "network": "tcp"}
+  - {"name": "美国 · 西雅图 03", "type": "vless", "server": "us03.example.invalid", "port": 1443, "udp": true, "uuid": "12345678-1234-4234-9234-000000000027", "tls": true, "servername": "us03.example.invalid", "network": "tcp"}
+  - {"name": "新加坡 · 裕廊 03", "type": "ss", "server": "sg03.example.invalid", "port": 443, "udp": true, "password": "example-only-28", "cipher": "aes-128-gcm"}
