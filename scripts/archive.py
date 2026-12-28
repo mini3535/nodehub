@@ -10,7 +10,7 @@ def bundle(out: Path, version: str) -> None:
     patterns = [
         "*.go", "go.mod", "go.sum", "*.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
         ".dockerignore", ".gitignore", ".env.example", ".github/workflows/*.yml",
-        "Dockerfile", "compose.yaml", "deploy/Dockerfile.release", "deploy/nodehub.service",
+        "Dockerfile", "compose.yaml", "deploy/Dockerfile.release", "deploy/compose.ghcr.yaml", "deploy/nodehub.service",
         "deploy/Caddyfile", "deploy/data/.keep", "docs/*.md", "docs/images/*.png",
         "examples/nodes.yaml", "internal/**/*.go", "cmd/browser/*.go", "scripts/*.sh", "scripts/*.py", "scripts/*.command",
         "scripts/loadcheck/*.go", "web/index.html", "web/tsconfig.json", "web/package*.json",
@@ -24,11 +24,20 @@ def bundle(out: Path, version: str) -> None:
             if entry.is_symlink() or not entry.is_file():
                 raise ValueError(f"Unexpected input {entry}")
             archive.write(entry, Path(name) / entry)
-    artifacts = sorted(out.glob(f"{name}-*.tar.gz")) + [out / f"{name}-source.zip"]
+    platforms = ("darwin-arm64", "linux-amd64", "linux-arm64")
+    artifacts = [out / f"{name}-{target}.tar.gz" for target in platforms]
+    images = [out / f"{name}-linux-{cpu}.docker.tar.gz" for cpu in ("amd64", "arm64")]
+    if any(image.exists() for image in images):
+        artifacts.extend(images)
+    artifacts.append(out / f"{name}-source.zip")
     compose = out / "compose.yaml"
     if compose.read_bytes() != Path("compose.yaml").read_bytes() or f"image: nodehub:{version}\n" not in compose.read_text():
         raise ValueError("Compose file does not match the release version")
-    artifacts.append(compose)
+    registry = out / "compose.ghcr.yaml"
+    expected = compose.read_text().replace("image: nodehub:", "image: ghcr.io/mini3535/nodehub:").replace("    build: .\n", "")
+    if registry.read_text() != expected or registry.read_bytes() != Path("deploy/compose.ghcr.yaml").read_bytes():
+        raise ValueError("Registry Compose settings must match the offline deployment")
+    artifacts.extend((compose, registry))
     with (out / 'SHA256SUMS').open('w', encoding='utf-8') as checksum:
         for artifact in artifacts:
             digest = sha256(artifact.read_bytes()).hexdigest()

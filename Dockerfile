@@ -18,6 +18,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs
 
 FROM scratch
 LABEL org.opencontainers.image.title="NodeHub" org.opencontainers.image.licenses="Apache-2.0"
+LABEL org.opencontainers.image.source="https://github.com/mini3535/nodehub"
+LABEL org.opencontainers.image.description="轻量自托管节点管理与订阅转换面板，支持 Mihomo、OpenClash 和 sing-box。"
 COPY LICENSE THIRD_PARTY_NOTICES.txt /licenses/
 COPY --chown=10001:10001 deploy/data/ /data/
 COPY --from=build /out/nodehub /nodehub

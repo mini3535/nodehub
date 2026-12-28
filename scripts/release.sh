@@ -37,12 +37,14 @@ for target in linux-amd64 linux-arm64 darwin-arm64; do
         cp .env.example compose.yaml "$dir/"
         printf '%s\n' '**' '!LICENSE' '!THIRD_PARTY_NOTICES.txt' '!nodehub' '!deploy/' '!deploy/data/' '!deploy/data/.keep' >"$dir/.dockerignore"
         if [ "${DOCKER_IMAGES:-0}" = 1 ]; then
-            docker buildx build --network=none --platform "linux/${target#*-}" --load -t "nodehub:$version" "$dir"
-            docker image save -o "$stage/image.tar" "nodehub:$version"
-            gzip -c "$stage/image.tar" >"$out/$name.docker.tar.gz"
+            # Export each platform separately without replacing a local image.
+            docker buildx build --network=none --platform "linux/${target#*-}" \
+                --label "org.opencontainers.image.version=$version" \
+                --output "type=docker,dest=$stage/image.tar" -t "nodehub:$version" "$dir"
+            gzip -n -c "$stage/image.tar" >"$out/$name.docker.tar.gz"
         fi
     fi
     tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
 done
-cp compose.yaml "$out/compose.yaml"
+cp compose.yaml deploy/compose.ghcr.yaml "$out/"
 python3 scripts/archive.py "$out" "$version"

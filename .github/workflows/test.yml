@@ -1,5 +1,10 @@
 name: build-and-test
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+    tags: ['v*.*.*']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -30,6 +35,28 @@ jobs:
       - name: Test the standalone converter offline
         working-directory: web
         run: npm run build:pages && npm run test:pages
+      - name: Set up release builder
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Package and validate a release candidate
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(./bin/nodehub -version | awk '{print $2}')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          DOCKER_IMAGES=1 ./scripts/release.sh "$RUNNER_TEMP/nodehub-release"
+          git diff --exit-code
+          python3 scripts/check-package.py "$RUNNER_TEMP/nodehub-release" "$version"
+          ./scripts/check-docker.sh "$RUNNER_TEMP/nodehub-release" "$version"
+      - name: Save release files
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/nodehub-release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
       - name: Prepare the static site
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'mini3535/nodehub'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
@@ -53,3 +80,36 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  container:
+    needs: check
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'mini3535/nodehub'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+      - run: sha256sum -c SHA256SUMS
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the two tested images and multi-platform index
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          registry="ghcr.io/$GITHUB_REPOSITORY"
+          for arch in amd64 arm64; do
+            docker load -i "nodehub-v$version-linux-$arch.docker.tar.gz"
+            docker tag "nodehub:$version" "$registry:$version-$arch"
+            docker push --platform "linux/$arch" "$registry:$version-$arch"
+            docker image rm "nodehub:$version"
+          done
+          docker buildx imagetools create --tag "$registry:$version" --tag "$registry:latest" \
+            "$registry:$version-amd64" "$registry:$version-arm64"
+          docker buildx imagetools inspect "$registry:$version" --raw |
+            jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64", "linux/arm64"]'
