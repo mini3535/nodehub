@@ -59,18 +59,23 @@ rm "$bundle/.env"
 host_ip=$(ip -4 route get 192.0.2.1 | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
 test -n "$host_ip"
 nodehub_install
+cat "$install_output"
 grep -q 'http://127.0.0.1:8787/' "$install_output"
-test "$(docker compose port nodehub 8787)" = '127.0.0.1:8787'
+published=$(docker compose port nodehub 8787)
+printf 'Default publish result: %s\n' "$published"
+test "$published" = '127.0.0.1:8787'
 nodehub_http http://127.0.0.1:8787/healthz >/dev/null
 if nodehub_http "http://$host_ip:8787/healthz" 2>/dev/null; then
     echo 'Default loopback binding is exposed on the primary interface.' >&2
     exit 1
 fi
 nodehub_reject_install --port 18001
+cat "$install_output"
 grep -q '已有同名' "$install_output"
 test ! -e "$bundle/.env"
 docker compose down
 nodehub_reject_install --port 18001
+cat "$install_output"
 grep -q '已有同名' "$install_output"
 test ! -e "$bundle/.env"
 docker compose down --volumes
