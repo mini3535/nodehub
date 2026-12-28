@@ -190,7 +190,7 @@ inspect_project() {
     if [ -n "$containers" ]; then
         case "$containers" in *[!0-9a-f]*) fail '已有多个项目容器，未修改。' ;; esac
         info=$(nodehub_docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{range .Mounts}}{{.Name}}:{{.Destination}}{{end}}' "$containers")
-        printf '%s\n' "$info" | grep -Eq '^nodehub (ghcr.io/mini3535/)?nodehub:(0\.1\.[12345]|latest) nodehub_nodehub-data:/data$' ||
+        printf '%s\n' "$info" | grep -Eq '^nodehub (ghcr\.io/mini3535/)?nodehub:(0\.1\.[1-6]|latest) nodehub_nodehub-data:/data$' ||
             fail '已有容器的服务、镜像或挂载不匹配，未修改。'
     fi
     identity="$containers|$named|$networks"

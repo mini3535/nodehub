@@ -49,7 +49,7 @@ case "$*" in
     'inspect '*State.Running*) echo true ;;
     'inspect '*PortBindings*) echo "${BINDING:-127.0.0.1:8969}" ;;
     'inspect '*COOKIE_SECURE*) echo COOKIE_SECURE="${LIVE_SECURE:-true}" ;;
-    'inspect '*) echo "nodehub ghcr.io/mini3535/nodehub:0.1.2 $MOUNT" ;;
+    'inspect '*) echo "nodehub ${IMAGE_REF:-ghcr.io/mini3535/nodehub:0.1.2} $MOUNT" ;;
     'load -i '*) test -s "$3"; exit "${LOAD_RC:-0}" ;;
     'image inspect '*) echo "${IMAGE_PLATFORM:-linux/arm64}" ;;
     *' pull') exit "${PULL_RC:-0}" ;;
@@ -161,6 +161,18 @@ esac
         saved = env.read_bytes()
         self.install('--upgrade')
         self.assertEqual(env.read_bytes(), saved)
+
+    def test_installed_image_identity(self):
+        env = self.deployment()
+        for ref in ('nodehub:' + VERSION, 'ghcr.io/mini3535/nodehub:' + VERSION, 'nodehub:0.1.5'):
+            out = self.install('--upgrade', IMAGE_REF=ref)
+            self.assertIn('升级完成', out)
+            self.assertIn('正在运行', self.install('--status', IMAGE_REF=ref))
+        saved = env.read_bytes()
+        for ref in ('nodehub:9.9.9', 'ghcrXio/mini3535/nodehub:' + VERSION, 'other/nodehub:' + VERSION):
+            out = self.install('--upgrade', IMAGE_REF=ref, rc=1)
+            self.assertIn('不匹配', out)
+            self.assertEqual(env.read_bytes(), saved)
 
     def test_rollback(self):
         env = self.deployment()
