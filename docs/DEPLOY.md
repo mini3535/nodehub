@@ -6,37 +6,49 @@
 
 | 使用场景 | 需要的文件 |
 | --- | --- |
-| 已安装 Docker，希望一次下载完成部署 | [双架构 Docker 离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.1/nodehub-v0.1.1-docker.zip) |
-| 服务器可访问 GitHub 容器仓库 | [在线 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.1/compose.ghcr.yaml)，由 Docker 选择架构 |
-| 已有离线镜像文件 | [本地 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.1/compose.yaml) 和对应的 `.docker.tar.gz` |
-| 直接运行或使用 systemd | 对应架构的 [Linux 程序包](https://github.com/mini3535/nodehub/releases/tag/v0.1.1) |
+| 已安装 Docker，希望一次下载完成部署 | [双架构 Docker 离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.2/nodehub-v0.1.2-docker.zip) |
+| 服务器可访问 GitHub 容器仓库 | [在线 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml)，由 Docker 选择架构 |
+| 已有离线镜像文件 | [本地 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.yaml) 和对应的 `.docker.tar.gz` |
+| 直接运行或使用 systemd | 对应架构的 [Linux 程序包](https://github.com/mini3535/nodehub/releases/tag/v0.1.2) |
 
-以下命令用于首次安装，每次选一种方式即可。已有实例先[备份数据库与主密钥](BACKUP.md)。默认项目名为 `nodehub`，请保留数据卷。网页静态站点不能充当设备订阅服务器。
+以下安装命令在服务器执行，每次选一种方式。已有实例请按[原目录升级](#升级现有部署)。默认项目名为 `nodehub`。完整面板使用自己的服务器 IP 或域名，浏览器版只提供临时转换。
 
 ## Docker 离线安装包
 
-需要 Docker Engine 和支持 `up --wait` 的 Compose 插件。将 ZIP 和 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.1/SHA256SUMS) 下载到同一空目录，可以在联网设备上下载后转到服务器。以下命令适用于 Linux。
+需要 Docker Engine 和支持 `up --wait` 的 Compose 插件。将 ZIP 和 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.2/SHA256SUMS) 下载到同一空目录，可以在联网设备上下载后转到服务器。以下命令适用于 Linux。
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-unzip nodehub-v0.1.1-docker.zip
-cd nodehub-v0.1.1-docker
+unzip nodehub-v0.1.2-docker.zip
+cd nodehub-v0.1.2-docker
 sh install.sh
-docker compose exec nodehub /nodehub -show-setup-key
 ```
 
-脚本核对包内校验清单，检测 Docker 服务端架构，从本地载入对应镜像，启动服务并等待健康检查。若已存在同名项目的容器，会在载入镜像前停止。脚本不会联网拉取镜像，也不会输出初始化密钥。密钥只在本机可信终端读取一次，完成设置后失效。
+安装时也可从下面选一种访问方式。请将示例地址换成自己的服务器 IPv4 或域名。只有需要更换宿主机端口时才使用 `--port`。
+
+```sh
+# 可信网络内通过 IPv4 直连。启动前先设置访问来源限制。
+sh install.sh --ip 192.0.2.10
+# 或使用 HTTPS 域名。DNS 和反代需另行配置。
+sh install.sh --domain panel.example.org
+```
+
+脚本核对包内校验清单，按 Docker 服务端架构加载本地镜像，启动后等待健康检查。如果已有同名容器或数据卷，会停止安装。访问选项适用于新安装，会生成 `.env`。已有 `.env` 时可以手动配置后不带参数运行。
+
+末尾会显示服务器端口和对应的浏览器入口提示。脚本无需拉取镜像，也不会打印初始化密钥。首次使用请运行它提示的读取命令。若使用 DNS、HTTPS 或云防火墙，请在服务器管理平台配置。
 
 ## 用容器仓库镜像安装
 
-[GitHub 容器仓库](https://github.com/mini3535/nodehub/pkgs/container/nodehub) 中的 `ghcr.io/mini3535/nodehub:0.1.1` 支持 Linux AMD64 和 ARM64。在线版 Compose 固定版本，不在服务器上编译。使用新的空目录，在该目录下执行以下命令。
+[GitHub 容器仓库](https://github.com/mini3535/nodehub/pkgs/container/nodehub) 中的 `ghcr.io/mini3535/nodehub:0.1.2` 支持 Linux AMD64 和 ARM64。在线版 Compose 固定版本，不在服务器上编译。使用新的空目录，在该目录下执行以下命令。
 
 ```sh
-curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.1/compose.ghcr.yaml -o compose.yaml
+curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml -o compose.yaml
 docker compose pull
 docker compose up -d --wait
 docker compose exec nodehub /nodehub -show-setup-key
 ```
+
+使用服务器自带的 Docker 管理面板时，可新建 Compose 项目，将在线文件内容粘贴进去，再用项目的变量设置或 `.env` 选择[浏览器入口](#部署后打开网站)。首次设置时，可在服务器面板的容器执行功能中运行 `/nodehub -show-setup-key`，也可用服务器终端执行上面的 Compose 命令。平时直接在浏览器使用 NodeHub。
 
 ## 单独载入镜像或从本机构建
 
@@ -46,7 +58,7 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-docker load -i nodehub-v0.1.1-linux-amd64.docker.tar.gz
+docker load -i nodehub-v0.1.2-linux-amd64.docker.tar.gz
 docker compose up -d --wait --no-build --pull never
 docker compose exec nodehub /nodehub -show-setup-key
 ```
@@ -55,8 +67,8 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf nodehub-v0.1.1-linux-amd64.tar.gz
-cd nodehub-v0.1.1-linux-amd64
+tar -xzf nodehub-v0.1.2-linux-amd64.tar.gz
+cd nodehub-v0.1.2-linux-amd64
 ```
 
 离线构建镜像运行 `docker compose up -d --build --wait`。包内的 Dockerfile 会复制预编译程序和许可文件。在源码仓库中运行同一命令会联网获取编译工具和依赖。首次启动后用 `docker compose exec nodehub /nodehub -show-setup-key` 读取密钥。
@@ -69,7 +81,7 @@ docker compose exec nodehub /nodehub -healthcheck
 docker compose logs --tail 40 nodehub
 ```
 
-Compose 将管理端口绑定至宿主机的 `127.0.0.1:8787`，进程使用 UID/GID `10001:10001`，根文件系统只读。持久数据默认在命名卷 `nodehub_nodehub-data`。若自定义目录挂载，请确认该用户有写权限。`docker compose down` 保留数据卷，勿使用 `down -v`。首次使用请继续阅读下方的管理入口和设备下载设置。
+Compose 默认将管理端口绑定至宿主机的 `127.0.0.1:8787`，进程使用 UID/GID `10001:10001`，根文件系统只读。持久数据默认在命名卷 `nodehub_nodehub-data`。若自定义目录挂载，请确认该用户有写权限。`docker compose down` 保留数据卷，勿使用 `down -v`。首次使用请配置下方的浏览器入口。
 
 ## 二进制与 systemd
 
@@ -86,23 +98,69 @@ sudo /usr/local/bin/nodehub -data /var/lib/nodehub -show-setup-key
 
 服务使用 `DynamicUser` 和 `StateDirectory=nodehub`。可选环境文件为 `/etc/nodehub/nodehub.env`，修改后执行 `sudo systemctl restart nodehub`。如需单独挂载主密钥，请给服务进程提供可读的密钥文件。主密钥必须是 32 字节的无填充 Base64URL 文本，已有数据库只可使用原始密钥。
 
-## 管理面板和设备下载分开
+## 部署后打开网站
 
-首次打开管理面板时，填写上一步显示的一次性初始化密钥，设置至少 12 个字符的管理员密码。完成后 `setup.key` 失效。不要将初始化密钥或主密钥发给客户端。
+### 用 HTTPS 域名访问完整面板
 
-推荐使用 SSH 隧道。在自己电脑上运行并保持终端打开，将示例账号和地址换成实际服务器。
+1. 将自己的域名解析到服务器。若添加了 IPv6 记录，确认反代也能经 IPv6 访问。
+2. 在 Compose 项目目录的 `.env` 中设置 `COOKIE_SECURE=true`。保留 `NODEHUB_BIND=127.0.0.1`，同机反代可直接连接。编辑已有配置时保留其余设置。
+3. 在服务器现有的反向代理中新建站点，开启 HTTPS，将所有路径转发到 `http://127.0.0.1:8787`，保留原始 Host 和 Origin。使用宿主机 Caddy 时，可将 [完整面板示例](../deploy/Caddyfile.panel) 合并到配置，替换域名后重新加载。如果反代也在容器内，需使用共享网络和上游地址，例如 `http://nodehub:8787`。反代容器内部的回环地址指向其自身。
+4. 在服务器运行 `docker compose up -d --wait` 应用配置。启动后在服务器用 `curl -fsS http://127.0.0.1:8787/healthz` 检查上游。确认域名和证书可用后，在浏览器打开自己的 `https://域名/`。外网只需访问反代入口，8787 可保持本机绑定。使用公网证书时按反代的验证方式开放所需端口。
+
+### 用服务器 IP 直连
+
+适用于可信内网，或已将入站来源限制为自己 IP 的环境。此方式使用明文 HTTP，管理员密码、会话和配置都经过明文通道。请勿在不可信网络使用。
+
+在服务器所在网络或云安全组中限制 TCP 8787 的入站来源，再把以下值合并到项目目录的 `.env`，或填进服务器 Docker 面板的项目变量。
+
+```dotenv
+NODEHUB_BIND=0.0.0.0
+NODEHUB_PORT=8787
+COOKIE_SECURE=false
+```
+
+服务器运行 `docker compose up -d --wait` 后，在浏览器打开 `http://服务器IPv4:8787/`。修改 `NODEHUB_PORT` 后，请同步修改访问地址、防火墙或反代上游。Docker 发布端口时会管理宿主机转发规则。请确认限制确实作用于发布端口，例如核对云安全组，并从外部网络检查。
+
+### 完成首次设置
+
+在服务器的项目目录运行 `docker compose exec nodehub /nodehub -show-setup-key`。在浏览器的初始化界面填入密钥，设置至少 12 个字符的管理员密码。完成后一次性密钥失效。请勿截图分享密钥。已有管理员时，继续使用原密码登录。
+
+### 保持面板仅供私下管理
+
+如需保留本机绑定并通过 SSH 隧道访问，在管理设备上运行以下命令，将示例账号和地址换成服务器的实际值。
 
 ```sh
 ssh -N -L 18788:127.0.0.1:8787 user@server.example.org
 ```
 
-浏览器打开 [本机隧道入口](http://127.0.0.1:18788/)。如果本地端口被占用，改用其他空闲端口。管理页使用本机 HTTP 隧道时保留 `COOKIE_SECURE=false`。若管理域名由 HTTPS 反向代理提供，设置 `COOKIE_SECURE=true`，确保保留原始 Host 和 Origin，只允许受信任的管理来源访问。
+保持隧道运行，浏览器打开[本机隧道入口](http://127.0.0.1:18788/)。本机 HTTP 隧道管理时保留 `COOKIE_SECURE=false`。
 
-要让其他设备下载，将自己的域名解析到服务器，替换 [Caddy 示例](../deploy/Caddyfile) 中的域名并合并到已有配置。示例假设 Caddy 直接运行在宿主机上，只公开 `GET /s/*` 与 `HEAD /s/*`，其他路径返回 404。在面板「系统设置 → 订阅地址」填 `https://sub.example.org` 形式的实际根地址，保存后再签发设备链接。留空时面板会使用浏览器的来源，SSH 隧道的本机地址不能供其他设备使用。
+## 设备订阅地址
+
+若从客户端可达的 HTTPS 管理域名打开面板，「订阅地址」留空即可使用当前站点。要让管理和下载使用不同域名，可以使用[仅下载的 Caddy 示例](../deploy/Caddyfile)。它只公开 `GET /s/*` 和 `HEAD /s/*`，其他路径返回 404。在「系统设置 → 订阅地址」填写实际的 HTTPS 根地址，再为设备签发链接。此前配置过订阅地址时，切换域名应在此处核对。隧道地址和服务器回环地址无法供其他设备访问。
 
 应用、反向代理、CDN 和监控日志都不应记录完整下载路径或查询参数。保持私有响应不缓存。设备 URL 持有者可以下载节点凭据。
 
+## 升级现有部署
+
+从 v0.1.1 升级时，在原来的项目目录操作，先[备份数据库和主密钥](BACKUP.md)。保留原 `.env`、Compose 项目名和数据卷。默认卷名为 `nodehub_nodehub-data`。如果之前改过端口、挂载或其他服务设置，请将自定义项合并到新 Compose 文件。
+
+在线镜像用户可下载新版清单进行核对，然后替换原文件。下面假设之前使用的是 `compose.ghcr.yaml`，若实际文件名为 `compose.yaml`，请替换命令中的对应文件名。
+
+```sh
+cp compose.ghcr.yaml compose.ghcr.yaml.v0.1.1
+curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml -o compose.ghcr.yaml.new
+# 核对 .new 文件并合并自定义设置后，再替换旧文件。
+mv compose.ghcr.yaml.new compose.ghcr.yaml
+docker compose -f compose.ghcr.yaml pull
+docker compose -f compose.ghcr.yaml up -d --wait
+```
+
+离线镜像用户先校验并载入同架构新版镜像，然后在原目录更新 `compose.yaml`，运行 `docker compose up -d --wait --no-build --pull never`。升级时无需运行离线包内的安装脚本。检查容器健康后，用原管理员密码登录，核对节点、订阅和已有设备链接。勿使用 `docker compose down -v`。
+
 ## 配置速查
+
+Docker 项目使用 `NODEHUB_BIND` 和 `NODEHUB_PORT` 控制宿主机发布入口，容器内端口保持 8787。以下是服务进程的设置。
 
 | 启动参数 | 环境变量 | 行为 |
 | --- | --- | --- |
@@ -117,6 +175,7 @@ ssh -N -L 18788:127.0.0.1:8787 user@server.example.org
 
 ## 常见问题
 
+- **容器健康但浏览器无法打开**。运行 `docker compose port nodehub 8787` 检查映射。若显示 `127.0.0.1`，需要同机反代或隧道。IP 直连还要核对实际端口、云安全组和入站来源。域名方式请核对 DNS、证书与反代上游。
 - **来源校验失败**。确认反代保留原始 Host，端口和协议正确。启用安全 Cookie 时管理页需要 HTTPS。
 - **设备收到 404**。核对下载域名、转发路径、链接是否过期或已被撤销，必要时重发。不要将完整链接写入日志。
 - **空组无法发布**。检查分组内节点是否启用、是否被手动移出。之前成功发布的快照保持不变。

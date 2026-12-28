@@ -10,7 +10,7 @@ def offline_bundle(out: Path, name: str, images: list[Path]) -> Path:
     target = out / f"{root}.zip"
     files = {image.name: image for image in images}
     files.update({path: Path(path) for path in (
-        "compose.yaml", ".env.example", "deploy/Caddyfile", "docs/DEPLOY.md", "docs/BACKUP.md",
+        "compose.yaml", ".env.example", "deploy/Caddyfile", "deploy/Caddyfile.panel", "docs/DEPLOY.md", "docs/BACKUP.md",
         "SECURITY.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
     )})
     files["install.sh"] = Path("scripts/install-docker.sh")
@@ -29,7 +29,7 @@ def bundle(out: Path, version: str) -> None:
         "*.go", "go.mod", "go.sum", "*.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
         ".dockerignore", ".gitignore", ".env.example", ".github/workflows/*.yml",
         "Dockerfile", "compose.yaml", "deploy/Dockerfile.release", "deploy/compose.ghcr.yaml", "deploy/nodehub.service",
-        "deploy/Caddyfile", "deploy/data/.keep", "docs/*.md", "docs/images/*.png",
+        "deploy/Caddyfile", "deploy/Caddyfile.panel", "deploy/data/.keep", "docs/*.md", "docs/images/*.png",
         "examples/nodes.yaml", "internal/**/*.go", "cmd/browser/*.go", "scripts/*.sh", "scripts/*.py", "scripts/*.command",
         "scripts/loadcheck/*.go", "web/index.html", "web/tsconfig.json", "web/package*.json",
         "web/vite.config.ts", "web/.prettierrc.json", "web/src/*.ts", "web/src/*.vue",
@@ -56,7 +56,10 @@ def bundle(out: Path, version: str) -> None:
     expected = compose.read_text().replace("image: nodehub:", "image: ghcr.io/mini3535/nodehub:").replace("    build: .\n", "")
     if registry.read_text() != expected or registry.read_bytes() != Path("deploy/compose.ghcr.yaml").read_bytes():
         raise ValueError("Registry Compose settings must match the offline deployment")
-    artifacts.extend((compose, registry))
+    panel = out / "Caddyfile.panel"
+    if panel.read_bytes() != Path("deploy/Caddyfile.panel").read_bytes():
+        raise ValueError("Caddyfile does not match the deployment example")
+    artifacts.extend((compose, registry, panel))
     with (out / 'SHA256SUMS').open('w', encoding='utf-8') as checksum:
         for artifact in artifacts:
             digest = sha256(artifact.read_bytes()).hexdigest()

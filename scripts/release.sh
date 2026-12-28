@@ -48,5 +48,5 @@ for target in linux-amd64 linux-arm64 darwin-arm64; do
     fi
     tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
 done
-cp compose.yaml deploy/compose.ghcr.yaml "$out/"
+cp compose.yaml deploy/compose.ghcr.yaml deploy/Caddyfile.panel "$out/"
 python3 scripts/archive.py "$out" "$version"

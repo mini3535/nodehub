@@ -1,11 +1,13 @@
 name: nodehub
 services:
   nodehub:
-    image: nodehub:0.1.1
+    image: nodehub:0.1.2
     build: .
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8787:8787"
+      - target: 8787
+        published: "${NODEHUB_PORT:-8787}"
+        host_ip: "${NODEHUB_BIND:-127.0.0.1}"
     volumes:
       - nodehub-data:/data
     environment:

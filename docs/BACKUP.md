@@ -36,14 +36,14 @@ sudo install -m 0600 -o "$(id -u)" /var/lib/nodehub/master.key "$HOME/nodehub-ke
 
 先暂停对外下载。直接运行时沿用上面的 `-data` 和 `-key-file`，修改为原端口即可。systemd 可将已验证的库和密钥安装到新状态目录，确保实际服务账号可读写数据库文件和目录。保留原目录，确认可用后再处理旧副本。
 
-Compose 可让镜像在宿主机受限目录中创建新库。下例使用离线镜像名 `nodehub:0.1.1`。使用在线镜像的实例请将其替换为 `ghcr.io/mini3535/nodehub:0.1.1`。以下示例假设使用未修改的镜像用户 `10001:10001`，对 rootless 环境按实际 UID 映射调整。请在独立的恢复目录中使用，先把备份和密钥复制为 `backup.db`、`master.key` 并限制读取权限。
+Compose 可让镜像在宿主机受限目录中创建新库。下例使用离线镜像名 `nodehub:0.1.2`。使用在线镜像的实例请将其替换为 `ghcr.io/mini3535/nodehub:0.1.2`。以下示例假设使用未修改的镜像用户 `10001:10001`，对 rootless 环境按实际 UID 映射调整。请在独立的恢复目录中使用，先把备份和密钥复制为 `backup.db`、`master.key` 并限制读取权限。
 
 ```sh
 mkdir -m 700 recovery
 sudo install -m 0600 -o 10001 -g 10001 backup.db recovery/backup.db
 sudo install -m 0600 -o 10001 -g 10001 master.key recovery/master.key
 sudo chown 10001:10001 recovery
-docker run --rm --network none -v "$PWD/recovery:/restore" nodehub:0.1.1 \
+docker run --rm --network none -v "$PWD/recovery:/restore" nodehub:0.1.2 \
   -restore /restore/backup.db -key-file /restore/master.key -data /restore/new
 sudo install -m 0600 -o 10001 -g 10001 recovery/master.key recovery/new/master.key
 ```
@@ -55,3 +55,5 @@ sudo install -m 0600 -o 10001 -g 10001 recovery/master.key recovery/new/master.k
 升级前下载新备份、验证密钥、记录版本并保存旧程序和部署文件。使用同一个 Compose 项目名和数据卷，避免新目录导致空库。检查 `/healthz`、登录状态、节点数量、线上版本和授权。发布版本回退只切换设备下载的快照，不能恢复删除的节点或丢失的数据库。
 
 从 v0.1.0 升到 v0.1.1 可沿用原数据目录和密钥。新程序会保留旧快照、链接和撤销记录。旧程序无法处理新增的协议和输出格式。需要回到 v0.1.0 时，请使用升级前的备份并重新核对授权，避免用旧程序直接写入已升级的数据库。
+
+从 v0.1.1 升到 v0.1.2 沿用原数据卷与主密钥。此版本未改动数据格式。参见[原目录升级步骤](DEPLOY.md#升级现有部署)。

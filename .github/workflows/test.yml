@@ -38,6 +38,16 @@ jobs:
       - name: Set up release builder
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Install Caddy for the HTTPS deployment test
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        run: |
+          archive=caddy_2.11.9_linux_amd64.tar.gz
+          curl --fail --silent --show-error --location --retry 3 "https://github.com/caddyserver/caddy/releases/download/v2.11.9/$archive" -o "$RUNNER_TEMP/$archive"
+          cd "$RUNNER_TEMP"
+          echo "0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75  $archive" | sha512sum -c
+          mkdir -p "$RUNNER_TEMP/caddy-test"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/caddy-test" caddy
+          echo "$RUNNER_TEMP/caddy-test" >> "$GITHUB_PATH"
       - name: Package and validate a release candidate
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: |

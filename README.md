@@ -2,9 +2,9 @@
 
 把自建节点转换为 Clash Verge Rev、OpenClash 等客户端可用的配置，或为每台设备生成能单独撤销的订阅链接。一个轻量服务同时管理节点库、转换、发布和备份。
 
-**v0.1.1** · 中文界面 · 单管理员 · Go 单进程 · SQLite · Apache-2.0
+**v0.1.2** · 中文界面 · 单管理员 · Go 单进程 · SQLite · Apache-2.0
 
-[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.1/nodehub-v0.1.1-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
+[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.2/nodehub-v0.1.2-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
 
 | 想要做什么 | 选择 |
 | --- | --- |
@@ -13,15 +13,23 @@
 
 ## 快速部署 Docker 版
 
-服务器已安装 Docker 和 Compose 插件时，可在空目录运行以下命令。镜像支持 Linux AMD64 和 ARM64。
+完整面板运行在你自己的服务器上。部署完成后，用浏览器打开服务器 IP 或绑定的域名，日常管理无需保持电脑终端运行。
+
+在服务器的项目目录放入[在线 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml)，保存为 `compose.yaml`。按需要配置访问方式，然后使用服务器的 Docker 面板部署，或运行下方命令。
+
+| 访问方式 | 在服务器上设置 | 浏览器入口 |
+| --- | --- | --- |
+| **HTTPS 域名，推荐** | 保持默认本机绑定。在 `.env` 设置 `COOKIE_SECURE=true`，将域名的 HTTPS 反代指向 `127.0.0.1:8787`。也可使用 [Caddy 示例](deploy/Caddyfile.panel) | `https://你的域名/` |
+| **IP 直连，限可信网络** | 在 `.env` 设置 `NODEHUB_BIND=0.0.0.0`，将端口 8787 的入站来源限制为自己的 IP 或私网 | `http://服务器IP:8787/` |
 
 ```sh
-curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.1/compose.ghcr.yaml -o compose.yaml
 docker compose up -d --wait
 docker compose exec nodehub /nodehub -show-setup-key
 ```
 
-管理端默认仅监听服务器本机的 `127.0.0.1:8787`。远程管理请使用 [SSH 隧道](docs/DEPLOY.md#管理面板和设备下载分开)，首次输入一次性初始化密钥并设置密码。无法访问容器仓库时，[下载双架构离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.1/nodehub-v0.1.1-docker.zip)，核对摘要后解压，在包内运行 `sh install.sh`。
+首次登录需要一次性初始化密钥和自设密码。直接使用 IP 时是明文 HTTP，正式使用建议选 HTTPS。默认仅开放服务器本机端口。端口冲突可用 `NODEHUB_PORT` 修改，访问地址和反代上游也随之调整。
+
+也可使用[双架构 Docker 离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.2/nodehub-v0.1.2-docker.zip)。已有实例请见[原目录升级](docs/DEPLOY.md#升级现有部署)。更多配置见[部署指南](docs/DEPLOY.md)。
 
 ## 自托管界面
 
@@ -62,7 +70,7 @@ docker compose up -d --build
 docker compose exec nodehub /nodehub -show-setup-key
 ```
 
-管理端默认只在服务器本机开放。建议通过 SSH 隧道访问，公开域名只开放设备下载。具体步骤和预构建镜像用法见[部署指南](docs/DEPLOY.md)。
+默认只在服务器本机开放。可按[部署指南](docs/DEPLOY.md)配置 HTTPS 域名、可信网络 IP 直连，或继续使用 SSH 隧道。
 
 ## 用分组维护多台设备
 
@@ -76,7 +84,7 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ## 当前范围
 
-| 功能 | v0.1.1 |
+| 功能 | v0.1.2 |
 | --- | --- |
 | 转换 | Mihomo 完整配置、仅节点 Provider、sing-box JSON、逐行分享链接和通用 Base64 |
 | 节点库 | VLESS、VMess、Trojan、AnyTLS、Shadowsocks、SOCKS5、Hysteria2、TUIC 的常用参数。支持卡片、列表、拖动排序、标签、分组、批量管理和本地字段检查 |
