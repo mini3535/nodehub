@@ -22,7 +22,7 @@ class Installer(unittest.TestCase):
         self.stub('uname', 'echo Linux')
         self.stub('timeout', 'shift 2; exec "$@"')
         self.stub('sleep', 'exit 0')
-        self.stub('sha256sum', """python3 -c 'import sys,hashlib; sys.exit(hashlib.sha256(open("compose.yaml","rb").read()).hexdigest()!=sys.stdin.read().split()[0])'""")
+        self.stub('sha256sum', 'exec shasum -a 256 "$@"')
         self.stub('docker', r'''
 echo "$*" >> docker.log
 if [ "$1" = --context ]; then shift 2; fi
@@ -31,11 +31,23 @@ case "$*" in
     'context inspect'*) echo unix:///var/run/docker.sock ;;
     *Server.Os*) echo linux/arm64 ;;
     *Server.Version*) echo 29.0 ;;
+    'ps '*volume=*) echo "$USERS" ;;
     'ps '*) echo "$EXISTING" ;;
+    'volume ls -q'*) echo "$LABELED" ;;
+    'volume inspect'*) echo nodehub-data ;;
+    'network ls'*) echo "$NETWORK" ;;
+    'network inspect'*) echo default ;;
+    'inspect '*config_files*) echo "$ORIGINAL" ;;
+    'inspect '*State.Running*) echo true ;;
+    'inspect '*PortBindings*) echo 127.0.0.1:8969 ;;
+    'inspect '*COOKIE_SECURE*) echo COOKIE_SECURE=true ;;
+    'inspect '*) echo "nodehub ghcr.io/mini3535/nodehub:0.1.2 $MOUNT" ;;
+    *' pull') exit "${PULL_RC:-0}" ;;
+    *' -healthcheck') exit "${HEALTH_RC:-0}" ;;
     'volume ls --format'*) echo "$VOLUME" ;;
     'volume ls '*|'network ls '*|'compose version') : ;;
     *' port nodehub 8787') . ./.env; echo "$NODEHUB_BIND:$NODEHUB_PORT" ;;
-    *' config --quiet'|*' pull'|*' up -d '*|*' -healthcheck') : ;;
+    *' config --quiet'|*' up -d '*) : ;;
     *) echo "unexpected docker args $*" >&2; exit 1 ;;
 esac
 ''')
@@ -88,7 +100,7 @@ esac
                      ['--domain','https://panel.example.org'], ['--local','--port','65536'],
                      ['--local','--confirm-funnel'], FUNNEL+['--funnel-port','4430']]:
             self.install(*args, rc=1)
-        self.assertFalse((self.root / 'docker.log').exists())
+        self.assertFalse((self.root / 'curl.log').exists())
 
     def test_environment(self):
         for key in ['NODEHUB_BIND', 'COOKIE_SECURE', 'COMPOSE_FILE', 'DOCKER_HOST']:
@@ -101,6 +113,58 @@ esac
         (self.root / '.env').symlink_to('missing')
         self.assertIn('已有',self.install('--local',rc=1))
         self.assertFalse((self.root / 'curl.log').exists())
+
+    def deployment(self):
+        original = self.root / 'previous'
+        original.mkdir()
+        manifest = original / 'compose.yaml'
+        manifest.write_bytes(COMPOSE.read_bytes())
+        env = original / '.env'
+        env.write_text('NODEHUB_PORT=19123\nPUBLIC_BASE_URL=https://sub.example.org\nCOOKIE_SECURE=false\n')
+        volume = 'nodehub_nodehub-data'
+        self.env.update(EXISTING='abc', USERS='abc', ORIGINAL=str(manifest),
+                        VOLUME=volume, LABELED=volume, MOUNT=volume+':/data', NETWORK='nodehub_default')
+        return env
+
+    def test_upgrade(self):
+        env = self.deployment()
+        initial = env.read_bytes()
+        out = self.install('--upgrade','--domain','panel.example.org','--port','8969')
+        self.assertIn('升级完成', out)
+        self.assertFalse((self.root / 'compose.yaml').exists())
+        self.assertEqual(next(env.parent.glob('.nodehub-backup.*/.env')).read_bytes(), initial)
+        self.assertIn('NODEHUB_PORT=8969', env.read_text())
+        self.assertIn('PUBLIC_BASE_URL=https://sub.example.org', env.read_text())
+        self.assertIn('COOKIE_SECURE=true', env.read_text())
+        saved = env.read_bytes()
+        self.install()
+        self.assertEqual(env.read_bytes(), saved)
+
+    def test_rollback(self):
+        env = self.deployment()
+        before = env.read_bytes()
+        self.install('--upgrade', '--port', '8969', PULL_RC='1', rc=1)
+        self.assertEqual(env.read_bytes(), before)
+        self.assertIn('还原原配置', self.install('--upgrade','--port','8969', HEALTH_RC='1', rc=1))
+        self.assertEqual(env.read_bytes(), before)
+        self.assertIn('compose -p nodehub -f compose.yaml up', (env.parent / 'docker.log').read_text())
+
+    def test_conflicts(self):
+        env = self.deployment()
+        for extra in [dict(USERS='def'), dict(MOUNT='other:/data'), dict(NETWORK='custom')]:
+            self.install('--upgrade', '--local', rc=1, **extra)
+        env.write_text('COMPOSE_FILE=other.yml\n')
+        self.install('--upgrade', '--local', rc=1)
+        env.unlink()
+        (env.parent / 'compose.yaml').write_text('services: {}')
+        self.install('--upgrade', '--local', rc=1)
+        self.assertFalse((env.parent / 'curl.log').exists())
+
+    def test_volume_recovery(self):
+        volume = 'nodehub_nodehub-data'
+        self.install('--upgrade','--domain','panel.example.org','--port','8969',
+                     VOLUME=volume, LABELED=volume)
+        self.assertIn('NODEHUB_PORT=8969', (self.root / '.env').read_text())
 
     def test_funnel_conflicts(self):
         for config in ['{"TCP":{"443":{"HTTPS":true}}}', '{"Web":{"a:443":{}}}',

@@ -216,6 +216,12 @@ reject_repeat() {
     test ! -e "$work/repeat/compose.yaml"
 }
 reject_repeat
+# Upgrade from another directory, then repeat without overriding the entry point.
+(unset COMPOSE_FILE; cd "$work/repeat"; wizard --upgrade --domain "$host" --port 18788)
+(unset COMPOSE_FILE; wizard)
+test "$(docker compose port nodehub 8787)" = 127.0.0.1:18788
+grep -qx COOKIE_SECURE=true .env
+test ! -e "$work/repeat/compose.yaml"
 docker compose down
 reject_repeat
 echo 'Online wizard, TLS setup and volume protection passed.'

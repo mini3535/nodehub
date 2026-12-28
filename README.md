@@ -16,8 +16,8 @@
 在 **Linux 服务器** 的网页终端运行一次。需要 Docker Engine 28 或更高版本、支持 `up --wait` 的 Compose 插件、curl 和 sha256sum。用有权限管理本机 Docker 的账号操作。已有实例请按[原目录升级](docs/DEPLOY.md#升级现有部署)。
 
 ```sh
-mkdir nodehub && cd nodehub && \
-  curl -fsSL https://github.com/mini3535/nodehub/releases/download/v0.1.3/install-online.sh -o install-online.sh && \
+mkdir -p "$HOME/nodehub" && cd "$HOME/nodehub" && \
+  curl -fsSL https://raw.githubusercontent.com/mini3535/nodehub/main/scripts/install-online.sh -o install-online.sh && \
   sh install-online.sh
 ```
 
@@ -28,7 +28,7 @@ mkdir nodehub && cd nodehub && \
 | 3 · 服务器 IP | `http://服务器IPv4:8787/` | 明文 HTTP，仅在已限制来源的可信网络使用 |
 | 4 · 仅本机（默认） | `http://127.0.0.1:8787/` | 仅限服务器本机或 SSH 隧道 |
 
-安装结束后，按提示在服务器读取一次性初始化密钥，打开显示的网址，设置管理员密码。随后可关闭终端，日常使用直接打开网站。HTTPS 检查从服务器发起，请再用手机移动网络确认公网可达。详见[向导说明与 Funnel 关闭方式](docs/DEPLOY.md#联网安装向导)。
+重新执行上面的命令会识别标准部署，直接升级并保留原入口和数据卷。已有管理员用原密码登录。首次安装结束后，按提示在服务器读取一次性初始化密钥，打开显示的网址，设置管理员密码。随后可关闭终端，日常使用直接打开网站。HTTPS 检查从服务器发起，请再用手机移动网络确认公网可达。详见[向导说明与 Funnel 关闭方式](docs/DEPLOY.md#联网安装向导)。
 
 ## 用服务器 Docker 面板部署
 

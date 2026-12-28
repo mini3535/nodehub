@@ -22,3 +22,5 @@
 
 /web/dist-pages/
 /web/site/runtime/
+/.nodehub-backup.*/
+/.nodehub-install.*/

@@ -18,8 +18,8 @@
 在 **Linux 服务器** 的网页终端运行一次。需要 Docker Engine 28 或更高版本、支持 `up --wait` 的 Compose 插件、curl 和 sha256sum。用有权限管理本机 Docker 的账号操作。已有实例请按[原目录升级](#升级现有部署)。
 
 ```sh
-mkdir nodehub && cd nodehub && \
-  curl -fsSL https://github.com/mini3535/nodehub/releases/download/v0.1.3/install-online.sh -o install-online.sh && \
+mkdir -p "$HOME/nodehub" && cd "$HOME/nodehub" && \
+  curl -fsSL https://raw.githubusercontent.com/mini3535/nodehub/main/scripts/install-online.sh -o install-online.sh && \
   sh install-online.sh
 ```
 
@@ -30,9 +30,9 @@ mkdir nodehub && cd nodehub && \
 | 3 · 服务器 IP | `http://服务器IPv4:8787/` | 明文 HTTP，仅在已限制来源的可信网络使用 |
 | 4 · 仅本机（默认） | `http://127.0.0.1:8787/` | 仅限服务器本机或 SSH 隧道 |
 
-安装结束后，按提示在服务器读取一次性初始化密钥，打开显示的网址，设置管理员密码。随后可关闭终端，日常使用直接打开网站。HTTPS 检查从服务器发起，请再用手机移动网络确认公网可达。
+重新执行上面的命令会识别标准部署，直接升级并保留原入口和数据卷。已有管理员用原密码登录。首次安装结束后，按提示在服务器读取一次性初始化密钥，打开显示的网址，设置管理员密码。随后可关闭终端，日常使用直接打开网站。HTTPS 检查从服务器发起，请再用手机移动网络确认公网可达。
 
-向导校验 Compose 文件的 SHA-256，再拉取固定版本的镜像。配置保存在当前目录的 `compose.yaml` 和 `.env`。它不会安装系统软件、配置防火墙或修改已有的 NodeHub 实例。使用 GitHub 发行页的 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.3/SHA256SUMS) 可在执行前另行核对脚本。通过 `sh install-online.sh --help` 查看命令行选项。
+上面的命令下载主分支向导。它会校验 Compose 文件的 SHA-256，再拉取固定版本的镜像。v0.1.3 发行附件中的旧向导只支持新装。需要升级时请重新下载上面的脚本。向导不修改防火墙、DNS 和反向代理。
 
 ### 选择 Tailscale Funnel
 
@@ -184,6 +184,24 @@ ssh -N -L 18788:127.0.0.1:8787 user@server.example.org
 应用、反向代理、CDN 和监控日志都不应记录完整下载路径或查询参数。保持私有响应不缓存。设备 URL 持有者可以下载节点凭据。
 
 ## 升级现有部署
+
+### 联网原地升级
+
+在服务器重新运行[联网安装向导](#联网安装向导)的命令。默认项目 `nodehub` 有容器时，向导会从 Docker 查找原清单，即使你在另一个目录执行也会回到原目录。容器已移除时，请在原清单所在目录操作。升级前建议另行[备份数据库和主密钥](BACKUP.md)。
+
+只更新程序时不带参数即可。要同时修改入口，请在下载新版脚本后指定域名和端口，例如
+
+```sh
+sh install-online.sh --upgrade --domain panel.example.org --port 8969
+```
+
+此时将同机 HTTPS 反代指向 `http://127.0.0.1:8969`。已有 Funnel 的实例直接无参数升级即可，原 Funnel 配置保持不变。
+
+- 支持 v0.1.1 至 v0.1.3 的标准清单。使用离线镜像的标准部署会切换到 GHCR。自定义清单、项目名、挂载或额外环境变量请按下方步骤合并。
+- 保留 `nodehub_nodehub-data`、管理员密码、节点和设备链接。容器重建时服务短暂中断，需要重新登录。仅剩带有正确项目标签的数据卷时，可用上面的显式入口命令重建容器。只有清单或网络时，显式指定升级和入口会新建空卷，请先确认数据位置。
+- 拉取成功才会替换配置。原清单和 `.env` 备份在项目目录的 `.nodehub-backup.*` 中。此备份只包含配置。启动检查失败会还原配置，若原容器正在运行且有原清单，还会尝试启动旧服务。请核对输出中的实际端口和 HTTPS 验证结果。
+
+### 手动合并自定义配置
 
 从 v0.1.2 升级时，在原来的项目目录操作，先[备份数据库和主密钥](BACKUP.md)。保留原 `.env`、Compose 项目名和数据卷。默认卷名为 `nodehub_nodehub-data`。如果之前改过端口、挂载或其他服务设置，请将自定义项合并到新 Compose 文件。
 
