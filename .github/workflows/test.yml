@@ -26,6 +26,7 @@ jobs:
           cache: true
       - run: npm ci --no-audit --no-fund && npm run build
         working-directory: web
+      - run: python3 scripts/check-online.py -v
       - run: go mod verify && go vet ./... && go test -race -count=1 ./...
       - run: go build -trimpath -o bin/nodehub .
       - run: npx playwright install --with-deps --only-shell chromium && npm run test:browser

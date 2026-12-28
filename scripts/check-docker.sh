@@ -7,14 +7,14 @@ test "${GITHUB_ACTIONS:-}" = true || { echo 'Run only on a disposable GitHub-hos
 work=$(mktemp -d)
 image="nodehub:$version"
 registry="ghcr.io/mini3535/nodehub:$version"
-old_registry=ghcr.io/mini3535/nodehub:0.1.1
+old_registry=ghcr.io/mini3535/nodehub:0.1.2
 export COMPOSE_PROJECT_NAME="nodehub-test-$$"
 bundle="$work/nodehub-v$version-docker"
 export COMPOSE_FILE="$bundle/compose.yaml"
 caddy_pid=
 nodehub_cleanup() {
     if [ -n "$caddy_pid" ]; then kill "$caddy_pid" 2>/dev/null || true; wait "$caddy_pid" 2>/dev/null || true; fi
-    if [ -f "$COMPOSE_FILE" ]; then docker compose down --volumes || true; fi
+    if [ -f "${COMPOSE_FILE:-}" ]; then docker compose down --volumes || true; fi
     rm -rf "$work"
 }
 trap nodehub_cleanup EXIT
@@ -103,7 +103,7 @@ cp compose.ghcr.yaml "$bundle/compose.ghcr.yaml"
 export COMPOSE_FILE="$bundle/compose.ghcr.yaml"
 test "$(docker compose config --images)" = "$registry"
 cp "$COMPOSE_FILE" "$work/new-compose.yaml"
-nodehub_http --location https://github.com/mini3535/nodehub/releases/download/v0.1.1/compose.ghcr.yaml -o "$COMPOSE_FILE"
+nodehub_http --location https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml -o "$COMPOSE_FILE"
 test "$(docker compose config --images)" = "$old_registry"
 docker compose pull
 docker compose up -d --wait --wait-timeout 60
@@ -112,7 +112,7 @@ jar="$work/cookies"
 password=$(openssl rand -hex 24)
 key=$(docker compose exec -T nodehub /nodehub -show-setup-key)
 test "${#key}" -eq 43
-nodehub_http "$origin/api/session" | jq -e '.version=="0.1.1" and .requiresKey' >/dev/null
+nodehub_http "$origin/api/session" | jq -e '.version=="0.1.2" and .requiresKey' >/dev/null
 printf '{"key":"%s","password":"%s"}' "$key" "$password" |
     nodehub_http -c "$jar" -H 'Content-Type: application/json' -H 'X-NodeHub: 1' \
         -H "Origin: $origin" --data-binary @- "$origin/api/setup" | jq -e .ok >/dev/null
@@ -163,4 +163,59 @@ nodehub_https -b "$jar" "$origin/api/session" | jq -e .authenticated >/dev/null
 nodehub_https -b "$jar" "$origin/api/state" | jq -e '.nodes | any(.name=="Upgrade-test")' >/dev/null
 printf 'url = "%s%s"\n' "$origin" "$(cat "$work/subpath")" |
     nodehub_https --config - | cmp "$work/pre-upgrade.yaml" -
-printf '%s\n' 'HTTPS login with Secure Cookie and preserved v0.1.1 nodes and subscription passed.'
+printf '%s\n' 'HTTPS login with Secure Cookie and preserved v0.1.2 nodes and subscription passed.'
+
+# Test the released installer with real Docker and the same TLS proxy.
+# Substitute the two GitHub downloads until this release is published.
+docker compose down --volumes
+export REAL_DOCKER="$(command -v docker)" REAL_CURL="$(command -v curl)"
+export RELEASE_DIR="$PWD" WIZARD_CA="$ca"
+mkdir "$work/bin" "$work/new" "$work/repeat"
+cat > "$work/bin/docker" <<'DOCKER'
+#!/bin/sh
+case "$*" in
+    *' compose --env-file .env --project-name nodehub --file compose.yaml pull') exit 0 ;;
+    *) exec "$REAL_DOCKER" "$@" ;;
+esac
+DOCKER
+cat > "$work/bin/curl" <<'CURL'
+#!/bin/sh
+case "$*" in
+    *github.com/mini3535/nodehub/releases/download/*/compose.ghcr.yaml)
+        while [ "$1" != -o ]; do shift; done
+        cp "$RELEASE_DIR/compose.ghcr.yaml" "$2" ;;
+    *https://panel.example.org/healthz)
+        shift
+        exec "$REAL_CURL" -q --connect-to panel.example.org:443:127.0.0.1:18443 --cacert "$WIZARD_CA" "$@" ;;
+    *) exit 1 ;;
+esac
+CURL
+chmod +x "$work/bin/"*
+export PATH="$work/bin:$PATH"
+unset COMPOSE_PROJECT_NAME COMPOSE_FILE
+cd "$work/new"
+wizard() { sh "$RELEASE_DIR/install-online.sh" "$@"; }
+if ! wizard --domain "$host" --port 18788 >"$work/log" 2>&1; then
+    cat "$work/log" >&2
+    exit 1
+fi
+export COMPOSE_FILE="$work/new/compose.yaml"
+cat "$work/log"
+grep -Fq '已通过 HTTPS 验证，在浏览器打开 https://panel.example.org/' "$work/log"
+test "$(docker compose port nodehub 8787)" = 127.0.0.1:18788
+key=$(docker compose exec -T nodehub /nodehub -show-setup-key)
+if grep -Fq "$key" "$work/log"; then exit 1; fi
+printf '{"password":"%s","key":"%s"}' "$password" "$key" |
+    "$REAL_CURL" -fsS --noproxy '*' --connect-to panel.example.org:443:127.0.0.1:18443 --cacert "$ca" \
+        -H "Origin: https://$host" -H 'X-NodeHub: 1' -H 'Content-Type: application/json' \
+        -D "$work/headers" --data-binary @- "https://$host/api/setup" | jq -e .ok
+grep -qi '^Set-Cookie: nodehub_session=.*; HttpOnly; Secure; SameSite=Strict' "$work/headers"
+reject_repeat() {
+    if (unset COMPOSE_FILE; cd "$work/repeat" && wizard --local) >"$work/reject" 2>&1; then exit 1; fi
+    grep -Fq '发现已有' "$work/reject"
+    test ! -e "$work/repeat/compose.yaml"
+}
+reject_repeat
+docker compose down
+reject_repeat
+echo 'Online wizard, TLS setup and volume protection passed.'

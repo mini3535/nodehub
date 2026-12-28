@@ -59,7 +59,12 @@ def bundle(out: Path, version: str) -> None:
     panel = out / "Caddyfile.panel"
     if panel.read_bytes() != Path("deploy/Caddyfile.panel").read_bytes():
         raise ValueError("Caddyfile does not match the deployment example")
-    artifacts.extend((compose, registry, panel))
+    installer = out / "install-online.sh"
+    if installer.read_bytes() != Path("scripts/install-online.sh").read_bytes() or (
+            f"version={version}\n" not in installer.read_text() or
+            f"compose_sha256={sha256(registry.read_bytes()).hexdigest()}\n" not in installer.read_text()):
+        raise ValueError("Online installer version or Compose digest mismatch")
+    artifacts.extend((compose, registry, panel, installer))
     with (out / 'SHA256SUMS').open('w', encoding='utf-8') as checksum:
         for artifact in artifacts:
             digest = sha256(artifact.read_bytes()).hexdigest()

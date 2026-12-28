@@ -2,20 +2,39 @@
 
 把自建节点转换为 Clash Verge Rev、OpenClash 等客户端可用的配置，或为每台设备生成能单独撤销的订阅链接。一个轻量服务同时管理节点库、转换、发布和备份。
 
-**v0.1.2** · 中文界面 · 单管理员 · Go 单进程 · SQLite · Apache-2.0
+**v0.1.3** · 中文界面 · 单管理员 · Go 单进程 · SQLite · Apache-2.0
 
-[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.2/nodehub-v0.1.2-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
+[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.3/nodehub-v0.1.3-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
 
 | 想要做什么 | 选择 |
 | --- | --- |
 | 把自建节点转成 Clash YAML、sing-box JSON 或通用分享链接 | [打开浏览器版](https://mini3535.github.io/nodehub/)，直接粘贴节点或拖入文件。转换在浏览器内完成，加载后可断网使用，输入内容不上传 |
 | 保存节点、读取 HTTPS 订阅、签发设备链接或定期更新客户端配置 | 在自己的服务器上运行完整面板。每台设备可单独撤销授权 |
 
-## 快速部署 Docker 版
+## 快速开始
+
+在 **Linux 服务器** 的网页终端运行一次。需要 Docker Engine 28 或更高版本、支持 `up --wait` 的 Compose 插件、curl 和 sha256sum。用有权限管理本机 Docker 的账号操作。已有实例请按[原目录升级](docs/DEPLOY.md#升级现有部署)。
+
+```sh
+mkdir nodehub && cd nodehub && \
+  curl -fsSL https://github.com/mini3535/nodehub/releases/download/v0.1.3/install-online.sh -o install-online.sh && \
+  sh install-online.sh
+```
+
+| 向导选项 | 浏览器地址 | 使用条件 |
+| --- | --- | --- |
+| 1 · 自有域名 | `https://你的域名/` | 配置 DNS 和同机 HTTPS 反代，指向 `http://127.0.0.1:8787` |
+| 2 · 免自有域名 HTTPS | 向导显示你的 `https://设备名.网络名.ts.net/` | 服务器安装并登录 [Tailscale](https://tailscale.com/download/linux)，准备 jq 和 GNU timeout，确认允许 Funnel 公开整个登录页 |
+| 3 · 服务器 IP | `http://服务器IPv4:8787/` | 明文 HTTP，仅在已限制来源的可信网络使用 |
+| 4 · 仅本机（默认） | `http://127.0.0.1:8787/` | 仅限服务器本机或 SSH 隧道 |
+
+安装结束后，按提示在服务器读取一次性初始化密钥，打开显示的网址，设置管理员密码。随后可关闭终端，日常使用直接打开网站。HTTPS 检查从服务器发起，请再用手机移动网络确认公网可达。详见[向导说明与 Funnel 关闭方式](docs/DEPLOY.md#联网安装向导)。
+
+## 用服务器 Docker 面板部署
 
 完整面板运行在你自己的服务器上。部署完成后，用浏览器打开服务器 IP 或绑定的域名，日常管理无需保持电脑终端运行。
 
-在服务器的项目目录放入[在线 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml)，保存为 `compose.yaml`。按需要配置访问方式，然后使用服务器的 Docker 面板部署，或运行下方命令。
+在服务器的项目目录放入[在线 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.3/compose.ghcr.yaml)，保存为 `compose.yaml`。按需要配置访问方式，然后使用服务器的 Docker 面板部署，或运行下方命令。
 
 | 访问方式 | 在服务器上设置 | 浏览器入口 |
 | --- | --- | --- |
@@ -29,7 +48,7 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 首次登录需要一次性初始化密钥和自设密码。直接使用 IP 时是明文 HTTP，正式使用建议选 HTTPS。默认仅开放服务器本机端口。端口冲突可用 `NODEHUB_PORT` 修改，访问地址和反代上游也随之调整。
 
-也可使用[双架构 Docker 离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.2/nodehub-v0.1.2-docker.zip)。已有实例请见[原目录升级](docs/DEPLOY.md#升级现有部署)。更多配置见[部署指南](docs/DEPLOY.md)。
+也可使用[双架构 Docker 离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.3/nodehub-v0.1.3-docker.zip)。已有实例请见[原目录升级](docs/DEPLOY.md#升级现有部署)。更多配置见[部署指南](docs/DEPLOY.md)。
 
 ## 自托管界面
 
@@ -84,7 +103,7 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ## 当前范围
 
-| 功能 | v0.1.2 |
+| 功能 | v0.1.3 |
 | --- | --- |
 | 转换 | Mihomo 完整配置、仅节点 Provider、sing-box JSON、逐行分享链接和通用 Base64 |
 | 节点库 | VLESS、VMess、Trojan、AnyTLS、Shadowsocks、SOCKS5、Hysteria2、TUIC 的常用参数。支持卡片、列表、拖动排序、标签、分组、批量管理和本地字段检查 |

@@ -13,7 +13,7 @@ def verify(out: Path, version: str) -> None:
     targets = ("darwin-arm64", "linux-amd64", "linux-arm64")
     expected = {f"{name}-{target}.tar.gz" for target in targets}
     expected.update(f"{name}-{target}.docker.tar.gz" for target in targets if target.startswith("linux-"))
-    expected.update((f"{name}-docker.zip", f"{name}-source.zip", "compose.yaml", "compose.ghcr.yaml", "Caddyfile.panel"))
+    expected.update((f"{name}-docker.zip", f"{name}-source.zip", "compose.yaml", "compose.ghcr.yaml", "Caddyfile.panel", "install-online.sh"))
     entries = (out / "SHA256SUMS").read_text().splitlines()
     if {f.name for f in out.iterdir()} != expected | {"SHA256SUMS"} or len(entries) != len(expected):
         raise ValueError("Unexpected set of release files")

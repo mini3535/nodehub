@@ -6,21 +6,63 @@
 
 | 使用场景 | 需要的文件 |
 | --- | --- |
-| 已安装 Docker，希望一次下载完成部署 | [双架构 Docker 离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.2/nodehub-v0.1.2-docker.zip) |
-| 服务器可访问 GitHub 容器仓库 | [在线 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml)，由 Docker 选择架构 |
-| 已有离线镜像文件 | [本地 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.yaml) 和对应的 `.docker.tar.gz` |
-| 直接运行或使用 systemd | 对应架构的 [Linux 程序包](https://github.com/mini3535/nodehub/releases/tag/v0.1.2) |
+| 已安装 Docker，希望一次下载完成部署 | [双架构 Docker 离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.3/nodehub-v0.1.3-docker.zip) |
+| 服务器可访问 GitHub 容器仓库 | [在线 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.3/compose.ghcr.yaml)，由 Docker 选择架构 |
+| 已有离线镜像文件 | [本地 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.3/compose.yaml) 和对应的 `.docker.tar.gz` |
+| 直接运行或使用 systemd | 对应架构的 [Linux 程序包](https://github.com/mini3535/nodehub/releases/tag/v0.1.3) |
 
 以下安装命令在服务器执行，每次选一种方式。已有实例请按[原目录升级](#升级现有部署)。默认项目名为 `nodehub`。完整面板使用自己的服务器 IP 或域名，浏览器版只提供临时转换。
 
+## 联网安装向导
+
+在 **Linux 服务器** 的网页终端运行一次。需要 Docker Engine 28 或更高版本、支持 `up --wait` 的 Compose 插件、curl 和 sha256sum。用有权限管理本机 Docker 的账号操作。已有实例请按[原目录升级](#升级现有部署)。
+
+```sh
+mkdir nodehub && cd nodehub && \
+  curl -fsSL https://github.com/mini3535/nodehub/releases/download/v0.1.3/install-online.sh -o install-online.sh && \
+  sh install-online.sh
+```
+
+| 向导选项 | 浏览器地址 | 使用条件 |
+| --- | --- | --- |
+| 1 · 自有域名 | `https://你的域名/` | 配置 DNS 和同机 HTTPS 反代，指向 `http://127.0.0.1:8787` |
+| 2 · 免自有域名 HTTPS | 向导显示你的 `https://设备名.网络名.ts.net/` | 服务器安装并登录 [Tailscale](https://tailscale.com/download/linux)，准备 jq 和 GNU timeout，确认允许 Funnel 公开整个登录页 |
+| 3 · 服务器 IP | `http://服务器IPv4:8787/` | 明文 HTTP，仅在已限制来源的可信网络使用 |
+| 4 · 仅本机（默认） | `http://127.0.0.1:8787/` | 仅限服务器本机或 SSH 隧道 |
+
+安装结束后，按提示在服务器读取一次性初始化密钥，打开显示的网址，设置管理员密码。随后可关闭终端，日常使用直接打开网站。HTTPS 检查从服务器发起，请再用手机移动网络确认公网可达。
+
+向导校验 Compose 文件的 SHA-256，再拉取固定版本的镜像。配置保存在当前目录的 `compose.yaml` 和 `.env`。它不会安装系统软件、配置防火墙或修改已有的 NodeHub 实例。使用 GitHub 发行页的 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.3/SHA256SUMS) 可在执行前另行核对脚本。通过 `sh install-online.sh --help` 查看命令行选项。
+
+### 选择 Tailscale Funnel
+
+1. 在服务器安装 Tailscale 和 jq，确认 GNU coreutils 的 `timeout` 可用。用 `tailscale up` 按提示登录你自己的账号。可通过 `tailscale status` 检查连接。账号需要具备该设备的管理权限，网络需允许 MagicDNS、HTTPS 证书和 Funnel。详见 [Tailscale 官方说明](https://tailscale.com/kb/1311/tailscale-funnel)。
+2. 选择 2，输入本机端口和公网 HTTPS 端口。默认分别为 8787 和 443。公网端口也可选 8443 或 10000。若已有 Serve 或 Funnel 占用该公网端口，请换一个空闲端口。安装过程中请勿同时修改 Tailscale 配置。
+3. 输入 `yes` 确认公网开放。按 Tailscale 的提示在浏览器授权。安装器不读取账号密码，不需要将授权密钥写入项目。NodeHub 只绑定回环地址，启用安全 Cookie。公网访客可以打开登录页，首次设置仍需要一次性密钥。请使用独立的强密码。
+4. 若 HTTPS 暂未通过验证，向导显示待验证地址并以状态码 2 退出。公网入口可能已生效。请检查 `tailscale funnel status`，等待 DNS 和证书生效，再通过外部网络访问。服务器自身可能通过内网 DNS 访问，不能据此确认其他网络也能打开。
+
+**已有实例或授权中断**时无需重装。先在原目录确认 `.env` 中 `NODEHUB_BIND=127.0.0.1`、`COOKIE_SECURE=true`，执行 `docker compose up -d --wait`。核对 `docker compose port nodehub 8787` 与下方上游一致，再用 `tailscale serve status` 检查公网端口未被占用。确认要公开整个面板后执行以下命令。自定义端口时按实际值替换。
+
+```sh
+tailscale funnel --bg --https=443 --set-path=/ http://127.0.0.1:8787
+tailscale funnel status
+```
+
+**关闭公网入口**前先核对它仍指向 NodeHub。后台入口可随 Tailscale 重启恢复。停用或迁移容器前请关闭该入口，避免其他程序复用本机端口时被意外公开。通过此地址签发的设备链接也会停止访问。
+
+```sh
+tailscale funnel --bg --https=443 --set-path=/ off
+tailscale funnel status
+```
+
 ## Docker 离线安装包
 
-需要 Docker Engine 和支持 `up --wait` 的 Compose 插件。将 ZIP 和 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.2/SHA256SUMS) 下载到同一空目录，可以在联网设备上下载后转到服务器。以下命令适用于 Linux。
+需要 Docker Engine 和支持 `up --wait` 的 Compose 插件。将 ZIP 和 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.3/SHA256SUMS) 下载到同一空目录，可以在联网设备上下载后转到服务器。以下命令适用于 Linux。
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-unzip nodehub-v0.1.2-docker.zip
-cd nodehub-v0.1.2-docker
+unzip nodehub-v0.1.3-docker.zip
+cd nodehub-v0.1.3-docker
 sh install.sh
 ```
 
@@ -39,10 +81,10 @@ sh install.sh --domain panel.example.org
 
 ## 用容器仓库镜像安装
 
-[GitHub 容器仓库](https://github.com/mini3535/nodehub/pkgs/container/nodehub) 中的 `ghcr.io/mini3535/nodehub:0.1.2` 支持 Linux AMD64 和 ARM64。在线版 Compose 固定版本，不在服务器上编译。使用新的空目录，在该目录下执行以下命令。
+[GitHub 容器仓库](https://github.com/mini3535/nodehub/pkgs/container/nodehub) 中的 `ghcr.io/mini3535/nodehub:0.1.3` 支持 Linux AMD64 和 ARM64。在线版 Compose 固定版本，不在服务器上编译。使用新的空目录，在该目录下执行以下命令。
 
 ```sh
-curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml -o compose.yaml
+curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.3/compose.ghcr.yaml -o compose.yaml
 docker compose pull
 docker compose up -d --wait
 docker compose exec nodehub /nodehub -show-setup-key
@@ -58,7 +100,7 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-docker load -i nodehub-v0.1.2-linux-amd64.docker.tar.gz
+docker load -i nodehub-v0.1.3-linux-amd64.docker.tar.gz
 docker compose up -d --wait --no-build --pull never
 docker compose exec nodehub /nodehub -show-setup-key
 ```
@@ -67,8 +109,8 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf nodehub-v0.1.2-linux-amd64.tar.gz
-cd nodehub-v0.1.2-linux-amd64
+tar -xzf nodehub-v0.1.3-linux-amd64.tar.gz
+cd nodehub-v0.1.3-linux-amd64
 ```
 
 离线构建镜像运行 `docker compose up -d --build --wait`。包内的 Dockerfile 会复制预编译程序和许可文件。在源码仓库中运行同一命令会联网获取编译工具和依赖。首次启动后用 `docker compose exec nodehub /nodehub -show-setup-key` 读取密钥。
@@ -143,13 +185,13 @@ ssh -N -L 18788:127.0.0.1:8787 user@server.example.org
 
 ## 升级现有部署
 
-从 v0.1.1 升级时，在原来的项目目录操作，先[备份数据库和主密钥](BACKUP.md)。保留原 `.env`、Compose 项目名和数据卷。默认卷名为 `nodehub_nodehub-data`。如果之前改过端口、挂载或其他服务设置，请将自定义项合并到新 Compose 文件。
+从 v0.1.2 升级时，在原来的项目目录操作，先[备份数据库和主密钥](BACKUP.md)。保留原 `.env`、Compose 项目名和数据卷。默认卷名为 `nodehub_nodehub-data`。如果之前改过端口、挂载或其他服务设置，请将自定义项合并到新 Compose 文件。
 
 在线镜像用户可下载新版清单进行核对，然后替换原文件。下面假设之前使用的是 `compose.ghcr.yaml`，若实际文件名为 `compose.yaml`，请替换命令中的对应文件名。
 
 ```sh
-cp compose.ghcr.yaml compose.ghcr.yaml.v0.1.1
-curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml -o compose.ghcr.yaml.new
+cp compose.ghcr.yaml compose.ghcr.yaml.v0.1.2
+curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.3/compose.ghcr.yaml -o compose.ghcr.yaml.new
 # 核对 .new 文件并合并自定义设置后，再替换旧文件。
 mv compose.ghcr.yaml.new compose.ghcr.yaml
 docker compose -f compose.ghcr.yaml pull
