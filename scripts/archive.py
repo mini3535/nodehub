@@ -5,6 +5,24 @@ import sys
 import zipfile
 
 
+def offline_bundle(out: Path, name: str, images: list[Path]) -> Path:
+    root = f"{name}-docker"
+    target = out / f"{root}.zip"
+    files = {image.name: image for image in images}
+    files.update({path: Path(path) for path in (
+        "compose.yaml", ".env.example", "deploy/Caddyfile", "docs/DEPLOY.md", "docs/BACKUP.md",
+        "SECURITY.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
+    )})
+    files["install.sh"] = Path("scripts/install-docker.sh")
+    checksums = []
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for relative, path in files.items():
+            checksums.append(f"{sha256(path.read_bytes()).hexdigest()}  {relative}\n")
+            archive.write(path, f"{root}/{relative}", zipfile.ZIP_STORED if path in images else zipfile.ZIP_DEFLATED)
+        archive.writestr(f"{root}/SHA256SUMS", "".join(checksums))
+    return target
+
+
 def bundle(out: Path, version: str) -> None:
     name = f"nodehub-v{version}"
     patterns = [
@@ -29,6 +47,7 @@ def bundle(out: Path, version: str) -> None:
     images = [out / f"{name}-linux-{cpu}.docker.tar.gz" for cpu in ("amd64", "arm64")]
     if any(image.exists() for image in images):
         artifacts.extend(images)
+        artifacts.append(offline_bundle(out, name, images))
     artifacts.append(out / f"{name}-source.zip")
     compose = out / "compose.yaml"
     if compose.read_bytes() != Path("compose.yaml").read_bytes() or f"image: nodehub:{version}\n" not in compose.read_text():

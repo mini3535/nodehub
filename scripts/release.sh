@@ -9,6 +9,8 @@ out=$(cd "$out" && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 (cd web && npm ci --no-audit --no-fund && npm run build)
+# Download modules for all release targets before collecting their licenses.
+go mod download
 go mod verify
 go vet ./...
 go test -count=1 ./...

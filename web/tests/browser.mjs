@@ -408,6 +408,7 @@ try {
   assert.deepEqual(errors, [])
   console.log('✓ sharing, dark mode, mobile navigation and dialogs')
 } finally {
+  for (const context of browser?.contexts() || []) await context.close()
   await browser?.close()
   if (server.pid && server.exitCode === null) {
     const exit = once(server, 'exit')

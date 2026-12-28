@@ -22,7 +22,12 @@ done
 docker compose config --quiet
 test "$(docker compose -f compose.ghcr.yaml config --images)" = "$registry"
 trap 'rm -rf "$work"; docker compose down --volumes' EXIT
-docker compose up -d --wait --wait-timeout 60 --pull never --no-build
+unzip -q "nodehub-v$version-docker.zip" -d "$work"
+sh "$work/nodehub-v$version-docker/install.sh"
+if sh "$work/nodehub-v$version-docker/install.sh" >/dev/null 2>&1; then
+    echo 'The offline installer must stop before replacing an existing instance.' >&2
+    exit 1
+fi
 docker compose exec -T nodehub /nodehub -healthcheck
 key=$(docker compose exec -T nodehub /nodehub -show-setup-key)
 test "${#key}" -eq 43

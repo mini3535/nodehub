@@ -13,7 +13,7 @@ def verify(out: Path, version: str) -> None:
     targets = ("darwin-arm64", "linux-amd64", "linux-arm64")
     expected = {f"{name}-{target}.tar.gz" for target in targets}
     expected.update(f"{name}-{target}.docker.tar.gz" for target in targets if target.startswith("linux-"))
-    expected.update((f"{name}-source.zip", "compose.yaml", "compose.ghcr.yaml"))
+    expected.update((f"{name}-docker.zip", f"{name}-source.zip", "compose.yaml", "compose.ghcr.yaml"))
     entries = (out / "SHA256SUMS").read_text().splitlines()
     if {f.name for f in out.iterdir()} != expected | {"SHA256SUMS"} or len(entries) != len(expected):
         raise ValueError("Unexpected set of release files")
@@ -31,6 +31,20 @@ def verify(out: Path, version: str) -> None:
                 raise ValueError(f"Source mismatch: {path}")
             if path.endswith((".sh", ".command")) and not archive.getinfo(f"{name}/{path}").external_attr >> 16 & stat.S_IXUSR:
                 raise ValueError(f"Script is not executable: {path}")
+    with zipfile.ZipFile(out / f"{name}-docker.zip") as archive:
+        root = f"{name}-docker/"
+        checks = archive.read(root + "SHA256SUMS").decode().splitlines()
+        if len(checks) + 1 != len(archive.namelist()):
+            raise ValueError("Incomplete Docker bundle checksum file")
+        for row in checks:
+            digest, path = row.split("  ", 1)
+            entry = archive.read(root + path)
+            if digest != sha256(entry).hexdigest():
+                raise ValueError(f"Docker bundle mismatch: {path}")
+            disk = (out / path if path.endswith(".docker.tar.gz") else
+                    Path("scripts/install-docker.sh") if path == "install.sh" else Path(path))
+            if disk.read_bytes() != entry:
+                raise ValueError(f"Unexpected file in Docker bundle: {path}")
     for target in targets:
         folder = f"{name}-{target}"
         with tarfile.open(out / f"{folder}.tar.gz") as archive:
