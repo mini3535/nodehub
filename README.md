@@ -4,13 +4,34 @@
 
 **v0.1.1** · 中文界面 · 单管理员 · Go 单进程 · SQLite · Apache-2.0
 
+[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.1/nodehub-v0.1.1-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
+
+| 想要做什么 | 选择 |
+| --- | --- |
+| 把自建节点转成 Clash YAML、sing-box JSON 或通用分享链接 | [打开浏览器版](https://mini3535.github.io/nodehub/)，直接粘贴节点或拖入文件。转换在浏览器内完成，加载后可断网使用，输入内容不上传 |
+| 保存节点、读取 HTTPS 订阅、签发设备链接或定期更新客户端配置 | 在自己的服务器上运行完整面板。每台设备可单独撤销授权 |
+
+## 快速部署 Docker 版
+
+服务器已安装 Docker 和 Compose 插件时，可在空目录运行以下命令。镜像支持 Linux AMD64 和 ARM64。
+
+```sh
+curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.1/compose.ghcr.yaml -o compose.yaml
+docker compose up -d --wait
+docker compose exec nodehub /nodehub -show-setup-key
+```
+
+管理端默认仅监听服务器本机的 `127.0.0.1:8787`。远程管理请使用 [SSH 隧道](docs/DEPLOY.md#管理面板和设备下载分开)，首次输入一次性初始化密钥并设置密码。无法访问容器仓库时，[下载双架构离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.1/nodehub-v0.1.1-docker.zip)，核对摘要后解压，在包内运行 `sh install.sh`。
+
+## 自托管界面
+
 ![订阅转换](docs/images/convert.png)
 
 [手机转换页](docs/images/convert-mobile.png) · [节点管理](docs/images/nodes.png) · [手机布局](docs/images/mobile.png) · [深色主题](docs/images/dark.png) · [部署](docs/DEPLOY.md) · [客户端接入](docs/COMPATIBILITY.md) · [备份恢复](docs/BACKUP.md) · [验证结果](docs/VALIDATION.md)
 
-## 先试用
+## 在本机试用完整面板
 
-下载适合本机的发行包并解压，在有 `nodehub` 文件的目录运行。
+下载[适合本机的发行包](https://github.com/mini3535/nodehub/releases/latest)并解压，在有 `nodehub` 文件的目录运行。
 
 ```sh
 ./nodehub -demo

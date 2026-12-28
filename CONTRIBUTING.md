@@ -39,8 +39,20 @@ go run ./scripts/loadcheck -bin ./bin/nodehub -idle 5m
 - `web/src` 是 Vue 3 界面。管理清单和预览隐藏凭据。编辑单条节点、复制或下载转换结果、客户端实际下载会读取完整参数。
 - `deploy` 包含运行时镜像、服务管理与反向代理示例。`scripts` 存放发行及测试工具。
 
+## 测试浏览器版
+
+浏览器版由 `cmd/browser` 将 `internal/catalog` 编译为 WebAssembly，独立 Worker 在页面内存中完成转换。页面只支持本地文件和粘贴内容。运行以下命令前先执行 `(cd web && npm ci)`，并按上文准备浏览器。
+
+```sh
+(cd web && npm run build:pages && npm run test:pages)
+```
+
+输出位于 `web/dist-pages/`。测试在仓库子路径加载资源，然后断网，核对五种导出、脱敏预览、文件导入、筛选和移动布局。使用 `NODEHUB_PAGES_URL=https://mini3535.github.io/nodehub/` 可测试实际部署。测试使用虚构输入。
+
 ## 构建发行包
 
-在仓库根目录运行 `./scripts/release.sh`。默认输出目录为 `.release`，也可以把空目录路径作为第一个参数传入。设置 `BROWSER_TEST=1` 可同时执行浏览器测试。设置 `DOCKER_IMAGES=1` 后使用 Docker Buildx 生成两种离线镜像。发行工作建议使用独立 Docker 环境，脚本会为两个架构先后使用本地标签 `nodehub:0.1.1`。镜像不会被推送。
+在仓库根目录运行 `./scripts/release.sh`。默认输出目录为 `.release`，也可以把空目录路径作为第一个参数传入。设置 `BROWSER_TEST=1` 可同时执行浏览器测试。设置 `DOCKER_IMAGES=1` 后使用 Docker Buildx 导出两种离线镜像与整合安装包，不会修改本地镜像标签或推送到镜像仓库。新增源码路径时请同步更新 `scripts/archive.py` 的打包清单。
+
+GitHub Actions 在主分支测试通过后更新 Pages。手动运行 `build-and-test` 会额外生成并检查发行包，归档可从该次运行的 `release-files` 下载。推送与程序版本匹配的 `v主版本.次版本.修订号` 标签会在测试通过后将同两份镜像发布到 GHCR。只给镜像发布任务授予包写入权限。发行前核对 `SHA256SUMS`，再将本次标签构建的完整文件集上传到对应的 GitHub Release。
 
 修改依赖时更新锁文件和 `THIRD_PARTY_NOTICES.txt`。提交前补充字段校验、数据迁移或回退的测试，核对兼容性说明。不要把未实测的客户端或系统标记为通过。

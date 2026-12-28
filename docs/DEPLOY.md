@@ -1,6 +1,57 @@
 # 在 Linux 服务器上部署 NodeHub
 
-先在服务器运行 `uname -m`。`x86_64` 选 `linux-amd64`，`aarch64` 或 `arm64` 选 `linux-arm64`。将对应发行包和 `SHA256SUMS` 放在同一目录，先核对来源与摘要。下面以 AMD64 为例。
+只需要一份客户端配置时，可以打开[浏览器版](https://mini3535.github.io/nodehub/)，粘贴节点或导入本地文件。要保存节点、读取 HTTPS 订阅和给多台设备签发可更新的链接，请按下文部署自托管版。
+
+## 选择安装方式
+
+| 使用场景 | 需要的文件 |
+| --- | --- |
+| 已安装 Docker，希望一次下载完成部署 | [双架构 Docker 离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.1/nodehub-v0.1.1-docker.zip) |
+| 服务器可访问 GitHub 容器仓库 | [在线 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.1/compose.ghcr.yaml)，由 Docker 选择架构 |
+| 已有离线镜像文件 | [本地 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.1/compose.yaml) 和对应的 `.docker.tar.gz` |
+| 直接运行或使用 systemd | 对应架构的 [Linux 程序包](https://github.com/mini3535/nodehub/releases/tag/v0.1.1) |
+
+以下命令用于首次安装，每次选一种方式即可。已有实例先[备份数据库与主密钥](BACKUP.md)。默认项目名为 `nodehub`，请保留数据卷。网页静态站点不能充当设备订阅服务器。
+
+## Docker 离线安装包
+
+需要 Docker Engine 和支持 `up --wait` 的 Compose 插件。将 ZIP 和 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.1/SHA256SUMS) 下载到同一空目录，可以在联网设备上下载后转到服务器。以下命令适用于 Linux。
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+unzip nodehub-v0.1.1-docker.zip
+cd nodehub-v0.1.1-docker
+sh install.sh
+docker compose exec nodehub /nodehub -show-setup-key
+```
+
+脚本核对包内校验清单，检测 Docker 服务端架构，从本地载入对应镜像，启动服务并等待健康检查。若已存在同名项目的容器，会在载入镜像前停止。脚本不会联网拉取镜像，也不会输出初始化密钥。密钥只在本机可信终端读取一次，完成设置后失效。
+
+## 用容器仓库镜像安装
+
+[GitHub 容器仓库](https://github.com/mini3535/nodehub/pkgs/container/nodehub) 中的 `ghcr.io/mini3535/nodehub:0.1.1` 支持 Linux AMD64 和 ARM64。在线版 Compose 固定版本，不在服务器上编译。使用新的空目录，在该目录下执行以下命令。
+
+```sh
+curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.1/compose.ghcr.yaml -o compose.yaml
+docker compose pull
+docker compose up -d --wait
+docker compose exec nodehub /nodehub -show-setup-key
+```
+
+## 单独载入镜像或从本机构建
+
+在服务器运行 `uname -m`。`x86_64` 选 `linux-amd64`，`aarch64` 或 `arm64` 选 `linux-arm64`。下面以 AMD64 为例。
+
+**单独载入镜像**时，把对应的 `.docker.tar.gz`、`compose.yaml` 与发行版的 `SHA256SUMS` 放在同一目录。
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+docker load -i nodehub-v0.1.1-linux-amd64.docker.tar.gz
+docker compose up -d --wait --no-build --pull never
+docker compose exec nodehub /nodehub -show-setup-key
+```
+
+**使用 Linux 程序包**时，把 `.tar.gz` 与 `SHA256SUMS` 放在同一目录，核对后解压。可选择在解压目录内离线构建镜像，或按下文使用 systemd。
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
@@ -8,27 +59,19 @@ tar -xzf nodehub-v0.1.1-linux-amd64.tar.gz
 cd nodehub-v0.1.1-linux-amd64
 ```
 
-## A. Docker Compose
+离线构建镜像运行 `docker compose up -d --build --wait`。包内的 Dockerfile 会复制预编译程序和许可文件。在源码仓库中运行同一命令会联网获取编译工具和依赖。首次启动后用 `docker compose exec nodehub /nodehub -show-setup-key` 读取密钥。
 
-在解压目录运行。发行包自带预编译程序，容器运行层从空镜像开始，只包含必要文件。源码 ZIP 使用多阶段构建，需要联网获取工具链镜像和依赖。建议使用支持 BuildKit 的 Docker 与 Compose 插件。
+## 检查容器和持久化
 
 ```sh
-docker compose up -d --build
-docker compose exec nodehub /nodehub -show-setup-key
+docker compose ps
 docker compose exec nodehub /nodehub -healthcheck
+docker compose logs --tail 40 nodehub
 ```
 
-若使用预构建 Docker 镜像包，请将对应 `.docker.tar.gz` 与 `compose.yaml` 放在同一目录，改用下面的命令。镜像和程序包是两种安装路径，选一种即可。
+Compose 将管理端口绑定至宿主机的 `127.0.0.1:8787`，进程使用 UID/GID `10001:10001`，根文件系统只读。持久数据默认在命名卷 `nodehub_nodehub-data`。若自定义目录挂载，请确认该用户有写权限。`docker compose down` 保留数据卷，勿使用 `down -v`。首次使用请继续阅读下方的管理入口和设备下载设置。
 
-```sh
-docker load -i nodehub-v0.1.1-linux-amd64.docker.tar.gz
-docker compose up -d --no-build --pull never
-docker compose exec nodehub /nodehub -show-setup-key
-```
-
-Compose 默认把宿主机端口绑定至 `127.0.0.1:8787`，进程使用 UID/GID `10001:10001`，根文件系统只读，持久数据在命名卷 `nodehub_nodehub-data`。若自定义目录挂载，请确认该用户有写权限。通过 `docker compose logs --tail 40 nodehub` 查看启动情况，`docker compose down` 保留命名卷。不要用 `down -v` 删除数据卷。
-
-## B. 二进制与 systemd
+## 二进制与 systemd
 
 前台运行可直接用 `./nodehub -addr 127.0.0.1:8787 -data ./data -setup-key`，另一个终端用 `./nodehub -data ./data -show-setup-key` 读取密钥。若要开机启动，在使用 systemd 的主机上安装下列文件。
 
