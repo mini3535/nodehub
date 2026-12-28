@@ -232,6 +232,19 @@ const issues = computed(
       (r) => r.status !== 'ready' || r.message.includes('重命名') || r.message.includes('复用节点库名称'),
     ) || [],
 )
+function rowLocation(r: ImportItem) {
+  return (r.sourceLine ? '来源第 ' + r.sourceLine + ' 行 · ' : '') + '第 ' + r.line + ' 行'
+}
+const conversionError = computed(() => {
+  if (error.value) return error.value
+  const report = preview.value
+  if (!report || skip.value) return ''
+  const first = report.rows.find((r) => r.status === 'error')
+  if (first) return rowLocation(first) + '，' + first.message
+  if (!report.count)
+    return report.filtered ? '筛选后没有可用节点，请调整高级设置。' : '未发现有效节点，请检查输入内容。'
+  return ''
+})
 const policy = computed(() => data.value.policies.find((p) => p.id === template.value))
 const isDemoInput = computed(() => raw.value === sample && source.value === 'paste')
 function invalidate() {
@@ -382,12 +395,7 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
       if (!active || data.value.rev !== rev) return
       preview.value = report
       details.value = Boolean(report.invalid || resolveNames.value)
-      if (!report.count) {
-        error.value = report.filtered
-          ? '筛选后没有可用节点，请调整高级设置。'
-          : '没有可转换的节点，请检查下方错误。'
-        return
-      }
+      if (!report.count) return
     }
     if (
       !preview.value ||
@@ -454,7 +462,7 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
     await nextTick()
     if (
       active &&
-      (action === 'preview' || error.value || preview.value?.invalid) &&
+      (action === 'preview' || conversionError.value) &&
       panel.value &&
       panel.value.getBoundingClientRect().top > window.innerHeight * 0.6
     )
@@ -712,18 +720,20 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
           <LoaderCircle v-if="pending" class="spin" />
         </div>
         <small v-if="local">预览会隐藏凭据。下载和复制的配置包含完整凭据，请妥善保管。</small>
+        <small v-else-if="session.demo">
+          本机演示 v{{ session.version }} ·
+          订阅链接仅限本机，重启后失效。给路由器使用请下载配置，或在自托管面板生成订阅。请用虚构节点试用。
+        </small>
         <small v-else>
-          生成链接会{{
-            session.demo ? '在本次演示中' : '在节点库中'
-          }}保存节点并发布新订阅。预览、下载和复制不入库。文件及剪贴板含完整凭据。
+          生成链接会在节点库中保存节点并发布新订阅。预览、下载和复制不入库。文件及剪贴板含完整凭据。
         </small>
         <div v-if="remote.length && !local" class="notice">
           <Info />
           保存当前内容，不保留上游地址。设备刷新时读取最近发布的版本。
         </div>
-        <div v-if="error" role="alert" class="error">
+        <div v-if="conversionError" role="alert" class="error">
           <TriangleAlert />
-          {{ error }}
+          {{ conversionError }}
         </div>
         <template v-if="preview">
           <div class="row wrap report-count" role="status">
@@ -767,7 +777,7 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
           </button>
           <div v-if="details" class="pick-list">
             <div class="import-row" v-for="r in preview.rows" :key="r.index">
-              <small>{{ r.sourceLine ? '来源第 ' + r.sourceLine + ' 行 · ' : '' }}第 {{ r.line }} 行</small>
+              <small>{{ rowLocation(r) }}</small>
               <span v-if="r.type" class="protocol" :class="r.type">{{ protocols[r.type] }}</span>
               <strong>{{ r.name }}</strong>
               <small class="push" :class="{ red: r.status === 'error' }">{{ r.message }}</small>

@@ -1,6 +1,7 @@
 // Verify the static site at a repository subpath. The test uses fictional
 // configuration and goes offline before any node input or file operation.
 import { chromium } from 'playwright'
+import { checkEncodedVLESS } from './vless.mjs'
 import { strict as assert } from 'node:assert'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -88,6 +89,10 @@ try {
   console.log('✓ Converter loaded at a project subpath with ' + requests.length + ' same-origin GET requests')
   requests.length = 0
   await context.setOffline(true)
+  await checkEncodedVLESS(page, input)
+  await screenshot('encoded-vless')
+  await click('清空')
+  console.log('✓ Encoded VLESS preview, validation and OpenClash YAML download offline')
   await click('试用示例')
   const sample = await input.inputValue()
   await client.selectOption('verge')

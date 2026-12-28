@@ -2,12 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.5
+version=0.1.6
 # The ZIP build changes only the image source. Both editions use this menu.
 offline=false
 bundle=
-compose_sha256=929d0a177204b9afd02f342210175f921918a00cac76a34c77f90cc36a56fcfd
-offline_sha256=5b076f405612ba8f36d389fa74783e00d21ba29bf9226e823ed585fec07ce8de
+compose_sha256=e1959c0415599ca0dc2e5cd760aa4092c74bb009f07b716991c4ba1d639aafeb
+offline_sha256=abf5a7518c8449bed562b000f70f6b30d371c0d1bdfdaafdffb9e3a9ab1918e7
 project=nodehub
 mode=
 host=
@@ -158,6 +158,8 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        929d0a177204b9afd02f342210175f921918a00cac76a34c77f90cc36a56fcfd|\
+        5b076f405612ba8f36d389fa74783e00d21ba29bf9226e823ed585fec07ce8de|\
         67584fead27ca26333406f58190e31604ad1933e9481a39b8f6ac60379ef0de5|\
         e81a5f04f824544af0a2c5d62a2cf4fe3f70e88f565fca54643de327309c38cd|\
         551eadf5bcb6ba49ee1c5fd20970fd68ab6e7cde097af114d51d719740e497fc|\
@@ -522,9 +524,11 @@ retire_installer() {
     [ -f "$old" ] && [ ! -L "$old" ] && [ -f "$launcher" ] || return 0
     digest=$(sha256sum "$old") || return 1
     case "$old:${digest%% *}" in
+        install-online.sh:cd42db767f7b54eddc9c2ca26cd31cf73396f5847e10ece6e3a03a808994b472|\
         install-online.sh:f627bc1250ea4587398c46aed372738400a9003bca85a8cf136c7c697102ce3e|\
         install-online.sh:e8946227dc52a27ea03f4578e6c708107dac7356df59b9a01d6f757726f875b8|\
         install-online.sh:9c58b7709fd04a4b637fa5c567f426eee28eab8b895ac37b6c822edb60fe83ba|\
+        install.sh:12d39829920da257d1500fc493a5e51f9635c030fa2bddab4a9fc19297ed1be0|\
         install.sh:8fd80a8cb6abab8b400c65859cf30068c856149abe42c75d4dcd2fa9ba6aee1d|\
         install.sh:9fd21d3bb604441ff43ac98ca00b4babdbfb8d105dc2d89c6bdf0694d47ce0eb|\
         install.sh:d78741fdc0cee47d75a9bd0a9df21dd7790b0f9a3439d133219cc28d3a8ec49e) ;;

@@ -364,11 +364,17 @@ func (n *Node) Validate() error {
 		}
 		if reality, ok := m["reality-opts"].(map[string]any); ok {
 			b, e := base64.RawURLEncoding.DecodeString(str(reality, "public-key"))
-			if e != nil || len(b) != 32 || !sidRE.MatchString(str(reality, "short-id")) {
-				return errors.New("请检查 REALITY 公钥与 Short ID")
+			if e != nil || len(b) != 32 {
+				return errors.New("REALITY 公钥 pbk 无效，请检查是否为 43 个字符的 Base64URL 文本")
 			}
-			if str(m, "servername") == "" || str(m, "client-fingerprint") == "" {
-				return errors.New("REALITY 需指定 SNI 和客户端指纹")
+			if !sidRE.MatchString(str(reality, "short-id")) {
+				return errors.New("REALITY 的 Short ID（sid）应为偶数位十六进制字符，最长 16 位")
+			}
+			if str(m, "servername") == "" {
+				return errors.New("REALITY 缺少 SNI，请检查 sni 或 peer")
+			}
+			if str(m, "client-fingerprint") == "" {
+				return errors.New("REALITY 缺少客户端指纹，请检查 fp 或 fingerprint")
 			}
 		}
 	case "hysteria2":

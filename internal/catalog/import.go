@@ -267,6 +267,13 @@ func ParseLink(raw string) (Node, error) {
 		if scheme == "vmess" && !strings.Contains(body, "@") {
 			return parseVMess(body)
 		}
+		if scheme == "vless" {
+			var err error
+			body, err = vlessBody(body)
+			if err != nil {
+				return n, err
+			}
+		}
 		raw = scheme + "://" + body
 	}
 	if strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") {
@@ -296,11 +303,16 @@ func ParseLink(raw string) (Node, error) {
 	}
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return n, invalid
+		return n, errors.New("链接参数编码无效，请重新复制完整的分享链接")
 	}
 	for _, values := range query {
 		if len(values) > 1 {
 			return n, errors.New("链接包含重复选项")
+		}
+	}
+	if u.Scheme == "vless" {
+		if err := normalizeVLESS(u, query); err != nil {
+			return n, err
 		}
 	}
 	m := map[string]any{}

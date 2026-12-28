@@ -7,7 +7,7 @@ test "${GITHUB_ACTIONS:-}" = true || { echo 'Run only on a disposable GitHub-hos
 work=$(mktemp -d)
 image="nodehub:$version"
 registry="ghcr.io/mini3535/nodehub:$version"
-old_registry=ghcr.io/mini3535/nodehub:0.1.2
+old_registry=ghcr.io/mini3535/nodehub:0.1.5
 unset COMPOSE_PROJECT_NAME COMPOSE_FILE
 bundle="$work/nodehub-v$version-docker"
 offline_dir="$work/offline-project"
@@ -106,7 +106,7 @@ manifest=$COMPOSE_FILE
 export COMPOSE_PROJECT_NAME="nodehub-test-$$"
 test "$(docker compose config --images)" = "$registry"
 cp "$COMPOSE_FILE" "$work/new-compose.yaml"
-nodehub_http --location https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml -o "$COMPOSE_FILE"
+nodehub_http --location https://github.com/mini3535/nodehub/releases/download/v0.1.5/compose.ghcr.yaml -o "$COMPOSE_FILE"
 test "$(docker compose config --images)" = "$old_registry"
 docker compose pull
 docker compose up -d --wait --wait-timeout 60
@@ -115,7 +115,7 @@ jar="$work/cookies"
 password=$(openssl rand -hex 24)
 key=$(docker compose exec -T nodehub /nodehub -show-setup-key)
 test "${#key}" -eq 43
-nodehub_http "$origin/api/session" | jq -e '.version=="0.1.2" and .requiresKey' >/dev/null
+nodehub_http "$origin/api/session" | jq -e '.version=="0.1.5" and .requiresKey' >/dev/null
 printf '{"key":"%s","password":"%s"}' "$key" "$password" |
     nodehub_http -c "$jar" -H 'Content-Type: application/json' -H 'X-NodeHub: 1' \
         -H "Origin: $origin" --data-binary @- "$origin/api/setup" | jq -e .ok >/dev/null
@@ -166,7 +166,22 @@ nodehub_https -b "$jar" "$origin/api/session" | jq -e .authenticated >/dev/null
 nodehub_https -b "$jar" "$origin/api/state" | jq -e '.nodes | any(.name=="Upgrade-test")' >/dev/null
 printf 'url = "%s%s"\n' "$origin" "$(cat "$work/subpath")" |
     nodehub_https --config - | cmp "$work/pre-upgrade.yaml" -
-printf '%s\n' 'HTTPS login with Secure Cookie and preserved v0.1.2 nodes and subscription passed.'
+printf '%s\n' 'HTTPS login with Secure Cookie and preserved v0.1.5 nodes and subscription passed.'
+
+# Exercise a fictional encoded VLESS link over the upgraded HTTPS panel.
+rev=$(nodehub_https -b "$jar" "$origin/api/state" | jq -er .rev)
+authority=$(printf '%s' 'none:12345678-1234-4234-9234-000000000345@router.example.invalid:1443' | base64 -w 0)
+link="vless://$authority?remarks=Router%20A&tls=1&peer=cdn.example.invalid&udp=1&xtls=2&pbk=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY&sid=0123abcdef&fingerprint=chrome"
+jq -nc --argjson rev "$rev" --arg text "$link" '{rev:$rev,text:$text,name:"Test router",sub:{name:"Router",format:"full",policyId:"select"}}' |
+    nodehub_https -b "$jar" -H 'Content-Type: application/json' -H 'X-NodeHub: 1' \
+        -H "Origin: $origin" --data-binary @- "$origin/api/convert/issue" >"$work/router.json"
+jq -er '"/s/"+.token' "$work/router.json" >"$work/router-subpath"
+printf 'url = "%s%s"\n' "$origin" "$(cat "$work/router-subpath")" |
+    nodehub_https --config - >"$work/router.yaml"
+for field in 'name: Router A' 'flow: xtls-rprx-vision' 'servername: cdn.example.invalid' 'client-fingerprint: chrome' 'reality-opts:' '0123abcdef' 'proxy-groups:'; do
+    grep -Fq "$field" "$work/router.yaml"
+done
+printf '%s\n' 'Encoded VLESS to Mihomo device subscription on upgraded Docker passed.'
 
 # Test the released installer with real Docker and the same TLS proxy.
 # Substitute the two GitHub downloads until this release is published.

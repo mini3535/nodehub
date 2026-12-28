@@ -1,5 +1,6 @@
 // Start a private, empty NodeHub instance. All browser data is temporary.
 import { chromium } from 'playwright'
+import { checkEncodedVLESS } from './vless.mjs'
 import { strict as assert } from 'node:assert'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -349,6 +350,16 @@ try {
   await action('读取并预览')
   await cv.getByText(/仅支持公网 HTTPS/).waitFor()
   assert(!(await cv.getByRole('alert').innerText()).includes('private-test-url'))
+  await action('清空')
+  const rocketYaml = await checkEncodedVLESS(page, raw)
+  assert(await button('生成订阅链接', cv).isEnabled())
+  await action('生成订阅链接')
+  const rocketURL = await modal.locator('textarea[readonly]').inputValue()
+  assert(rocketURL.startsWith(origin + '/s/'))
+  await submit('完成')
+  await closed()
+  assert.equal(await check(rocketURL, 1, true), rocketYaml)
+  console.log('✓ Encoded VLESS preview, error recovery, Mihomo download and matching device subscription')
   await action('清空')
   await choose('订阅管理')
   await sub('转换测试').waitFor()

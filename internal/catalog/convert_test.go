@@ -48,6 +48,7 @@ func TestRealitySharingAndNamePolicy(t *testing.T) {
 func TestConvertProfiles(t *testing.T) {
 	nodes := fixture(t)
 	for _, link := range []string{realityLink,
+		encodedVLESS(strings.Replace(rocketAddress, "edge.", "legacy.", 1)) + rocketOptions,
 		"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"VMess-WSS","add":"ws.invalid","port":443,"id":"`+demoUUID+`","aid":0,"scy":"auto","net":"ws","type":"none","tls":"tls","host":"www.invalid","path":"/hidden","sni":"ws.invalid","alpn":"h2,http/1.1","fp":"chrome"}`)),
 		"vmess://" + demoUUID + "@vm.invalid:8443?encryption=aes-128-gcm&security=tls&type=grpc&serviceName=private-service#VMess-GRPC",
 		"vmess://" + demoUUID + "@vm.invalid:80#VMess-TCP",

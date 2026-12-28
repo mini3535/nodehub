@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -156,7 +157,9 @@ func TestMihomoConvertedDevice(t *testing.T) {
 	}
 	h := setup(t, t.TempDir(), false)
 	h.init()
+	encoded := base64.RawStdEncoding.EncodeToString([]byte("none:12345678-1234-4234-9234-000000000345@router.example.invalid:1443"))
 	data := strings.Join([]string{convertBeta, convertAlpha,
+		"vless://" + encoded + "?remarks=Router%20A&tls=1&peer=cdn.example.invalid&udp=1&xtls=2&pbk=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY&sid=0123abcdef&fingerprint=chrome",
 		"ss://YWVzLTEyOC1nY206ZXhhbXBsZQ@relay.example.invalid:8443#SS-Sample",
 		"hy2://placeholder@hy.invalid:8443?sni=hy.invalid#HY2-Sample",
 		"tuic://12345678-1234-4234-9234-000000000123:placeholder@tuic.invalid:443?alpn=h3#TUIC-Sample",
@@ -166,5 +169,5 @@ func TestMihomoConvertedDevice(t *testing.T) {
 	in := convertInput("full", data)
 	ticket := h.action("convert/issue", in, 200)["token"].(string)
 	client := startCore(t, core, h.call("/s/"+ticket, nil, 200))
-	checkGroup(t, client, "节点选择", []string{"Beta", "Alpha", "SS-Sample", "HY2-Sample", "TUIC-Sample", "VMess-Sample", "Trojan-Sample", "AnyTLS-Sample"})
+	checkGroup(t, client, "节点选择", []string{"Beta", "Alpha", "Router A", "SS-Sample", "HY2-Sample", "TUIC-Sample", "VMess-Sample", "Trojan-Sample", "AnyTLS-Sample"})
 }

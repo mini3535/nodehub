@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { Moon, Sun, BookOpen, LoaderCircle, ShieldCheck, ArrowUpRight } from '@lucide/vue'
+import { version } from '../package.json'
 import { data, theme, setTheme, promptInfo } from '../src/ui'
 import Convert from '../src/Convert.vue'
 import Feedback from '../src/Feedback.vue'
@@ -128,6 +129,7 @@ onUnmounted(() => {
       </a>
     </section>
     <footer>
+      NodeHub v{{ version }} ·
       <a :href="repo" target="_blank" rel="noopener noreferrer">GitHub</a>
       ·
       <a href="./LICENSE">Apache-2.0</a>

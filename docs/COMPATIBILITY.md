@@ -20,6 +20,17 @@ Clash Verge Rev、OpenClash、FlClash、Nikki 和 Mihomo Party 选项共用 Miho
 3. 发布前核对脱敏预览。下载、复制和设备实际获取的内容包含凭据。Base64 预览展示编码前的脱敏内容。已有同名节点时，可选择「自动处理名称并重新预览」。相同配置会复用已有名称，新配置添加序号。不会隐式启用旧节点或覆盖凭据。
 4. 生成的链接只显示一次。如需再加设备，在「订阅管理」中为同一份订阅增加授权。编辑节点或订阅后须重新发布，原链接保持不变。重发设备链接时旧链接立即失效。
 
+### VLESS 分享链接
+
+将完整的 `vless://` 链接粘贴到「订阅转换」，选择「OpenClash / Mihomo / Clash Meta」或「Clash Verge Rev」，点击「预览配置」。显示「有效 1」后，可以下载完整 YAML。自托管面板还可以签发设备链接。本机演示的链接指向这台电脑，路由器需要使用能访问的自托管地址。
+
+- 支持常见明文地址，以及 Shadowrocket 风格的 Base64 编码地址。编码部分可为 `none:UUID@主机:端口` 或 `UUID@主机:端口`，查询参数放在编码部分之外。IPv6 地址需加方括号。链接也可出现在整段 Base64 订阅中。
+- 链接末尾的 `#名称` 优先，其次使用 `remarks` 或 `remark`。识别 `peer` 作为 SNI，`fingerprint` 或 `client-fingerprint` 作为客户端指纹，保留 `udp`。导出逐行链接时统一写为标准 VLESS 分享格式。
+- `tls=1` 开启 TLS，有 `pbk` 时使用 REALITY。请核对公钥、SNI 和客户端指纹。Short ID 允许留空，非空时应为偶数位十六进制字符，最多 16 位。`xtls=2` 对应 Vision，需要 TCP 与 TLS。`xtls=0` 不启用流控，旧版 `xtls=1` 暂不支持。
+- 若预览显示错误，先按行号检查链接是否完整。重复参数、互相矛盾的选项和无法保留的模式会报错。不要为了通过检查而删除 REALITY、修改流控或关闭证书校验。需要反馈时请用虚构数据复现。
+
+字段含义参考 [Sub-Store 的 VLESS 分享格式处理](https://github.com/sub-store-org/Sub-Store/blob/9a67f79e4363b9c484f47d2702decf998aa006f3/backend/src/core/proxy-utils/parsers/index.js#L1872-L1945) 与 [Mihomo 的分享链接字段映射](https://github.com/MetaCubeX/mihomo/blob/v1.19.36/common/convert/v.go)。浏览器版和自托管版共用 NodeHub 的 Go 解析器，运行时无需调用第三方转换服务。
+
 ### 合并上游订阅
 
 可混合粘贴节点分享链接和最多 8 个独立的公网 HTTPS 订阅地址。界面会先列出来源主机，点击「读取并预览」后由 NodeHub 发起请求。每项读取限时 9 秒，总计 23 秒。远程内容与本地节点合计限 2 MiB。服务器拒绝内网和保留地址、跳转、URL 中的账号密码及片段。需要登录、跳转或访问内网时，可从可信来源自行下载后选择文件。
