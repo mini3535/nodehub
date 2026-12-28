@@ -13,8 +13,7 @@ nodehub_usage() {
 以上选项用于新安装并写入 .env。已有 .env 时可不带参数运行。
 HELP
 }
-nodehub_fail() { printf '%s
-' "$1" >&2; exit 1; }
+nodehub_fail() { printf '%s\n' "$1" >&2; exit 1; }
 nodehub_valid_ip() {
     LC_ALL=C awk -v ip="$1" 'BEGIN {
         if (split(ip, a, /[.]/) != 4) exit 1
@@ -89,8 +88,7 @@ if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
 fi
 nodehub_compose() { docker compose -f compose.yaml "$@"; }
 config=$(nodehub_compose config)
-project=$(printf '%s
-' "$config" | sed -n 's/^name: //p')
+project=$(printf '%s\n' "$config" | sed -n 's/^name: //p')
 [ -n "$project" ] || nodehub_fail '无法确定 Compose 项目名称。请检查 Compose 插件版本。'
 existing=$(nodehub_compose ps -a -q)
 volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=nodehub-data)
@@ -98,48 +96,37 @@ if [ -n "$existing$volumes" ]; then
     nodehub_fail '已有同名 Compose 项目或数据卷。本次未做更改。请在原目录启动或按 docs/DEPLOY.md 升级。'
 fi
 if [ "$write_env" = true ]; then
-    if [ -e .env ] || [ -L .env ] || [ "{COMPOSE_ENV_FILES+x}" = x ] || [ "{COMPOSE_DISABLE_ENV_FILE:-}" = true ] || [ "{COMPOSE_DISABLE_ENV_FILE:-}" = 1 ]; then
+    if [ -e .env ] || [ -L .env ] || [ "${COMPOSE_ENV_FILES+x}" = x ] || [ "${COMPOSE_DISABLE_ENV_FILE:-}" = true ] || [ "${COMPOSE_DISABLE_ENV_FILE:-}" = 1 ]; then
         nodehub_fail '检测到已有 .env 或自定义 Compose 环境文件。请手动配置后不带参数安装。'
     fi
-    if [ "{NODEHUB_BIND+x}{NODEHUB_PORT+x}{COOKIE_SECURE+x}" != '' ]; then
+    if [ "${NODEHUB_BIND+x}${NODEHUB_PORT+x}${COOKIE_SECURE+x}" != '' ]; then
         nodehub_fail '请取消已导出的 NODEHUB_BIND、NODEHUB_PORT、COOKIE_SECURE，再使用访问选项。'
     fi
     bind=127.0.0.1
     secure=false
     if [ "$mode" = ip ]; then bind=0.0.0.0; fi
     if [ "$mode" = domain ]; then secure=true; fi
-    (umask 077; set -C; printf 'NODEHUB_BIND=%s
-NODEHUB_PORT=%s
-COOKIE_SECURE=%s
-' "$bind" "$port" "$secure" > .env)
+    (umask 077; set -C; printf 'NODEHUB_BIND=%s\nNODEHUB_PORT=%s\nCOOKIE_SECURE=%s\n' "$bind" "$port" "$secure" > .env)
     nodehub_compose config --quiet
 fi
 docker load -i "$1"
 nodehub_compose up -d --wait --wait-timeout 90 --no-build --pull never
 nodehub_compose exec -T nodehub /nodehub -healthcheck
 published=$(nodehub_compose port nodehub 8787)
-printf 'NodeHub 已启动。服务器端口映射为 %s
-' "$published"
+printf 'NodeHub 已启动。服务器端口映射为 %s\n' "$published"
 case "$mode" in
     ip)
-        printf '从允许的网络在浏览器打开 http://%s:%s/
-' "$host" "$port"
-        printf '%s
-' '此地址使用明文 HTTP。请限制端口来源，长期远程管理建议使用 HTTPS。' ;;
+        printf '从允许的网络在浏览器打开 http://%s:%s/\n' "$host" "$port"
+        printf '%s\n' '此地址使用明文 HTTP。请限制端口来源，长期远程管理建议使用 HTTPS。' ;;
     domain)
-        printf '请将 %s 解析到服务器，并将 HTTPS 反代指向 127.0.0.1:%s。
-' "$host" "$port"
-        printf 'DNS 和 HTTPS 配置完成后，在浏览器打开 https://%s/
-' "$host"
-        printf '%s
-' '反代示例见 deploy/Caddyfile.panel。' ;;
+        printf '请将 %s 解析到服务器，并将 HTTPS 反代指向 127.0.0.1:%s。\n' "$host" "$port"
+        printf 'DNS 和 HTTPS 配置完成后，在浏览器打开 https://%s/\n' "$host"
+        printf '%s\n' '反代示例见 deploy/Caddyfile.panel。' ;;
     local)
-        if [ "$write_env" = true ] || { [ ! -e .env ] && [ -z "{COMPOSE_ENV_FILES:-}{COOKIE_SECURE:-}" ] && [ "$published" = "127.0.0.1:$port" ]; }; then
-            printf '服务器本机入口 http://127.0.0.1:%s/
-' "$port"
+        if [ "$write_env" = true ] || { [ ! -e .env ] && [ -z "${COMPOSE_ENV_FILES:-}${COOKIE_SECURE:-}" ] && [ "$published" = "127.0.0.1:$port" ]; }; then
+            printf '服务器本机入口 http://127.0.0.1:%s/\n' "$port"
         fi
-        printf '%s
-' '从其他设备打开面板，请参阅 docs/DEPLOY.md 中的 IP 和 HTTPS 域名入口。' ;;
+        printf '%s\n' '从其他设备打开面板，请参阅 docs/DEPLOY.md 中的 IP 和 HTTPS 域名入口。' ;;
 esac
-printf '%s
-' '首次使用时，在此目录运行以下命令读取一次性初始化密钥。'     'docker compose exec nodehub /nodehub -show-setup-key'
+printf '%s\n' '首次使用时，在此目录运行以下命令读取一次性初始化密钥。' \
+    'docker compose exec nodehub /nodehub -show-setup-key'
