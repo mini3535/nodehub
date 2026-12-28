@@ -2,9 +2,9 @@
 
 把自建节点转换为 Clash Verge Rev、OpenClash 等客户端可用的配置，或为每台设备生成能单独撤销的订阅链接。一个轻量服务同时管理节点库、转换、发布和备份。
 
-**v0.1.4** · 中文界面 · 单管理员 · Go 单进程 · SQLite · Apache-2.0
+**v0.1.5** · 中文界面 · 单管理员 · Go 单进程 · SQLite · Apache-2.0
 
-[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.4/nodehub-v0.1.4-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
+[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.5/nodehub-v0.1.5-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
 
 | 想要做什么 | 选择 |
 | --- | --- |
@@ -13,47 +13,25 @@
 
 ## 快速开始
 
-在 **Linux 服务器的网页终端或 SSH** 里运行下面这一行。需要 Docker Engine 28+、支持 `up --wait` 的 Compose 插件、curl 和 sha256sum。新装、换端口和原地升级都用同一条命令。
+在 **Linux 服务器** 的网页终端或 SSH 运行一次。新装、升级和换端口都用这一条命令。需要 Docker Engine 28+、支持 `up --wait` 的 Compose 插件、curl 和 sha256sum。
 
 ```sh
 curl -fsSL --retry 3 https://github.com/mini3535/nodehub/releases/latest/download/install-online.sh -o ~/nodehub.sh && sh ~/nodehub.sh
 ```
 
-**80 和 443 都在用？** 如果在可信网络直接用 IP，先把云安全组的 TCP 8969 入站来源限制为自己的 IP。选 **3**，填服务器 IPv4，输入 `8969` 或其他空闲端口，确认后在浏览器打开向导显示的 `http://服务器IP:8969/`。端口被占用可以当场重选。公网管理建议使用下面的 HTTPS 入口。
+**80、443 已被占用**时，可以选 **3**，输入服务器 IPv4 和空闲端口，例如 `8969`。先在云安全组把该端口的 TCP 入站来源限制为自己的 IP，再输入 `yes`。在可信网络用浏览器打开菜单给出的 `http://服务器IP:8969/`。端口冲突可以当场重选，其他网站继续运行。
 
-| 选择 | 浏览器地址示例 | 需要准备 |
+| 选择 | 适用情况 | 浏览器地址示例 |
 | --- | --- | --- |
-| 1 · 已有 HTTPS 反代 | `https://panel.example.org:8443/` | 域名、证书和已监听 8443 的反代。上游填 `http://127.0.0.1:8969`，两个端口可分别选择 |
-| 2 · 免自有域名 HTTPS | `https://设备名.网络名.ts.net:8443/` | 服务器安装并登录 [Tailscale](https://tailscale.com/download/linux)，准备 jq 和 GNU timeout，确认允许 Funnel 公开登录页。公网端口可选 443、8443 或 10000 |
-| 3 · IP + 自选端口 | `http://192.0.2.10:8969/` | 换成你的服务器 IPv4。明文 HTTP 只适合已限制来源的可信网络 |
-| 4 · 仅服务器本机 | `http://127.0.0.1:8787/` | 新装默认选项，只有服务器本机或 SSH 隧道能用 |
-| 0 · 原地升级 | 保留原入口 | 仅已有标准部署可选，保留原数据卷、登录密码、节点和设备授权 |
+| 1 · 使用已有 HTTPS 反代 | 已有域名和证书，反代监听 8443，上游设为 `http://127.0.0.1:8969`。两个端口可分别指定 | `https://panel.example.org:8443/` |
+| 2 · 免自有域名 HTTPS | 用自己的 [Tailscale](https://tailscale.com/download/linux) 账号授权 Funnel。公网端口可选 443、8443、10000，登录页公开 | `https://设备名.网络名.ts.net:8443/` |
+| 3 · IP + 自选端口 | 限可信网络，HTTP 明文传输。公网长期使用建议选 HTTPS | `http://192.0.2.10:8969/` |
 
-**下次怎么打开？** 在浏览器收藏管理地址。服务器运行 `sh ~/nodehub.sh` 随时打开菜单。选 `s` 核对网址与状态，选 `k` 查看首次设置用的一次性密钥，选 `n` 可添加快捷命令 `nh`，已占用时尝试 `nhub`。菜单还可以看日志、启动、停止或重启。首次登录用密钥设置管理员密码，已有管理员直接用原密码。关掉终端后服务继续运行。
+**已有 NodeHub** 可选 `0` 保留入口原地升级，或直接选 `1`、`2`、`3` 更换入口。标准部署沿用原数据卷、账号、节点和设备授权。首次设置在菜单选 `k` 查看一次性密钥，已有管理员用原密码登录。
 
-向导会核对本机端口、首页和 HTTPS 入口。若只看到“待核对地址”，请先检查 DNS、证书和反代，切勿在占位页输入密码。向导保留原有网站，不修改 DNS、防火墙或已有反代。
+**下次打开** 直接用浏览器收藏的管理网址，关掉终端后服务继续运行。在服务器输入 `sh ~/nodehub.sh` 可重新打开菜单。选 `s` 查看网址和状态，选 `n` 添加快捷命令 `nh`，若已占用则尝试 `nhub`。菜单还可以看日志、启动、停止或重启。
 
-详见[端口和反代配置](docs/DEPLOY.md#联网安装向导)与[原地升级说明](docs/DEPLOY.md#升级现有部署)。
-
-## 用服务器 Docker 面板部署
-
-完整面板运行在你自己的服务器上。部署完成后，用浏览器打开服务器 IP 或绑定的域名，日常管理无需保持电脑终端运行。
-
-在服务器的项目目录放入[在线 Compose 文件](https://github.com/mini3535/nodehub/releases/download/v0.1.4/compose.ghcr.yaml)，保存为 `compose.yaml`。按需要配置访问方式，然后使用服务器的 Docker 面板部署，或运行下方命令。
-
-| 访问方式 | 在服务器上设置 | 浏览器入口 |
-| --- | --- | --- |
-| **HTTPS 域名，推荐** | 保持默认本机绑定。在 `.env` 设置 `COOKIE_SECURE=true`，将域名的 HTTPS 反代指向 `127.0.0.1:8787`。也可使用 [Caddy 示例](deploy/Caddyfile.panel) | `https://你的域名/` |
-| **IP 直连，限可信网络** | 在 `.env` 设置 `NODEHUB_BIND=0.0.0.0`，将端口 8787 的入站来源限制为自己的 IP 或私网 | `http://服务器IP:8787/` |
-
-```sh
-docker compose up -d --wait
-docker compose exec nodehub /nodehub -show-setup-key
-```
-
-首次登录需要一次性初始化密钥和自设密码。直接使用 IP 时是明文 HTTP，正式使用建议选 HTTPS。默认仅开放服务器本机端口。端口冲突可用 `NODEHUB_PORT` 修改，访问地址和反代上游也随之调整。
-
-也可使用[双架构 Docker 离线包](https://github.com/mini3535/nodehub/releases/download/v0.1.4/nodehub-v0.1.4-docker.zip)。已有实例请见[原目录升级](docs/DEPLOY.md#升级现有部署)。更多配置见[部署指南](docs/DEPLOY.md)。
+[端口和反代配置](docs/DEPLOY.md#选择端口与核对网址) · [免域名 HTTPS](docs/DEPLOY.md#选择-tailscale-funnel) · [原地升级](docs/DEPLOY.md#升级现有部署) · [离线部署](docs/DEPLOY.md#docker-离线安装包)
 
 ## 自托管界面
 
@@ -79,23 +57,6 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 上游订阅按点击读取时的内容生成快照，不保存上游地址，不作定时同步。后续修改本地节点并重新发布，设备刷新原链接就能获得新版本。请把下载文件、剪贴板内容和订阅链接视作密码。详见[格式和使用场景](docs/COMPATIBILITY.md)。
 
-## 正式使用
-
-**二进制**在本机直接运行下列命令。首次访问时设置至少 12 个字符的管理员密码。正式库初始为空，无默认密码。固定好数据目录，保留其中的 `master.key`。
-
-```sh
-./nodehub -addr 127.0.0.1:8787 -data ./data
-```
-
-**Linux VPS** 可以在解压后的 Linux 发行包目录直接用 Compose。包内 Dockerfile 只复制预编译程序和许可文件，可离线构建。源码目录的 Dockerfile 则会从头编译前后端。
-
-```sh
-docker compose up -d --build
-docker compose exec nodehub /nodehub -show-setup-key
-```
-
-默认只在服务器本机开放。可按[部署指南](docs/DEPLOY.md)配置 HTTPS 域名、可信网络 IP 直连，或继续使用 SSH 隧道。
-
 ## 用分组维护多台设备
 
 1. 在「节点管理」手动录入已有节点，或用「批量导入」粘贴链接、选择 YAML，检查错误与重复项后确认。可使用 [示例数据](examples/nodes.yaml) 演练。
@@ -108,7 +69,7 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ## 当前范围
 
-| 功能 | v0.1.4 |
+| 功能 | v0.1.5 |
 | --- | --- |
 | 转换 | Mihomo 完整配置、仅节点 Provider、sing-box JSON、逐行分享链接和通用 Base64 |
 | 节点库 | VLESS、VMess、Trojan、AnyTLS、Shadowsocks、SOCKS5、Hysteria2、TUIC 的常用参数。支持卡片、列表、拖动排序、标签、分组、批量管理和本地字段检查 |

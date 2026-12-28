@@ -3,9 +3,11 @@ import hashlib
 import os
 import pty
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/install-online.sh'
@@ -18,8 +20,9 @@ class Installer(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.env = dict(PATH=str(self.root) + ':' + os.environ['PATH'], YAML=str(COMPOSE), V=VERSION)
+        self.root = Path(tmp.name).resolve()
+        self.env = dict(PATH=str(self.root) + ':' + os.environ['PATH'], YAML=str(COMPOSE), V=VERSION,
+                        HOME=str(self.root), TRACE=str(self.root/'docker.trace'))
         self.stub('uname', 'echo Linux')
         self.stub('ss', 'for p in $LISTEN; do echo "LISTEN 0 128 0.0.0.0:$p 0.0.0.0:*"; done')
         self.stub('timeout', 'shift 2; exec "$@"')
@@ -27,6 +30,7 @@ class Installer(unittest.TestCase):
         self.stub('sha256sum', 'exec shasum -a 256 "$@"')
         self.stub('docker', r'''
 echo "$*" >> docker.log
+echo "$*" >> "$TRACE"
 if [ "$1" = --context ]; then shift 2; fi
 case "$*" in
     'context show') echo default ;;
@@ -46,6 +50,8 @@ case "$*" in
     'inspect '*PortBindings*) echo "${BINDING:-127.0.0.1:8969}" ;;
     'inspect '*COOKIE_SECURE*) echo COOKIE_SECURE="${LIVE_SECURE:-true}" ;;
     'inspect '*) echo "nodehub ghcr.io/mini3535/nodehub:0.1.2 $MOUNT" ;;
+    'load -i '*) test -s "$3"; exit "${LOAD_RC:-0}" ;;
+    'image inspect '*) echo "${IMAGE_PLATFORM:-linux/arm64}" ;;
     *' pull') exit "${PULL_RC:-0}" ;;
     *' -healthcheck') exit "${HEALTH_RC:-0}" ;;
     'volume ls --format'*) echo "$VOLUME" ;;
@@ -153,7 +159,7 @@ esac
         self.assertIn('PUBLIC_BASE_URL=https://sub.example.org', env.read_text())
         self.assertIn('COOKIE_SECURE=true', env.read_text())
         saved = env.read_bytes()
-        self.install()
+        self.install('--upgrade')
         self.assertEqual(env.read_bytes(), saved)
 
     def test_rollback(self):
@@ -212,6 +218,84 @@ esac
         self.assertIn('NODEHUB_PORT=8969', (directory / '.env').read_text())
         self.assertIn('NODEHUB_HOST=192.0.2.1', (directory / '.env').read_text())
         self.assertNotIn('show-setup-key', (directory / 'docker.log').read_text())
+
+    def offline(self):
+        bundle = runpy.run_path(str(ROOT/'scripts/archive.py'))['offline_bundle']
+        name = 'nodehub-v' + VERSION
+        images = [self.root / f'{name}-linux-{arch}.docker.tar.gz' for arch in ('arm64', 'amd64')]
+        for file in images:
+            file.write_bytes(b'fake image')
+        with zipfile.ZipFile(bundle(self.root, name, images)) as package:
+            package.extractall(self.root)
+        return self.root / (name + '-docker') / 'install.sh'
+
+    def test_single_menu(self):
+        offline = self.offline()
+        self.assertEqual(offline.read_bytes().replace(b'\noffline=true\n', b'\noffline=false\n'), SCRIPT.read_bytes())
+        for script in (SCRIPT, offline):
+            out = self.install(script=script, answers='4\n')
+            for label in ('1. 使用已有 HTTPS 反代', '2. 免自有域名 HTTPS', '3. IP + 自选端口', 'q. 退出'):
+                self.assertIn(label, out)
+            for label in ('4. ', '0. 保持', '选择访问方式 [4]', '仅服务器本机'):
+                self.assertNotIn(label, out)
+            self.assertIn('请选择菜单中列出的选项', out)
+            self.install(script=script, answers='3\nq')
+            self.install(script=script, answers='1\npanel.example.org\nq')
+        self.assertFalse(list(self.root.rglob('.env')))
+        self.assertFalse(list(self.root.rglob('curl.log')))
+
+    def test_offline_menu_and_reconfigure(self):
+        script = self.offline()
+        out = self.install(script=script, answers='3\n192.0.2.1\n80\n443\n8969\nyes', LISTEN='80 443 8787')
+        self.assertIn('http://192.0.2.1:8969/', out)
+        project = self.root / 'nodehub'
+        self.assertEqual((project / 'compose.yaml').read_bytes(), (ROOT/'compose.yaml').read_bytes())
+        self.assertFalse((script.parent / '.env').exists())
+        self.assertIn('NODEHUB_PORT=8969', (project / '.env').read_text())
+        trace = (self.root/'docker.trace').read_text()
+        self.assertIn('load -i ' + str(script.parent), trace)
+        self.assertIn('linux-arm64.docker.tar.gz', trace)
+        self.assertNotIn(' pull', trace)
+        self.assertNotIn('github.com', (project/'curl.log').read_text())
+        env = self.deployment()
+        out = self.install(script=script, answers='1\npanel.example.org\n8443\n8969')
+        self.assertIn('https://panel.example.org:8443/', out)
+        self.assertIn('PUBLIC_BASE_URL=https://sub.example.org', env.read_text())
+        self.assertEqual((env.parent/'compose.yaml').read_bytes(), (ROOT/'compose.yaml').read_bytes())
+        out = self.install(script=script, answers='0')
+        self.assertIn('https://panel.example.org:8443/', out)
+        self.assertNotIn(' pull', (self.root/'docker.trace').read_text())
+
+    def test_offline_errors_keep_original(self):
+        env = self.deployment()
+        before = env.read_bytes()
+        script = self.offline()
+        for extra in [dict(LOAD_RC='1'), dict(IMAGE_PLATFORM='linux/amd64'), dict(HEALTH_RC='1')]:
+            self.install('--upgrade', '--port', '9898', script=script, rc=1, **extra)
+            self.assertEqual(env.read_bytes(), before)
+            self.assertEqual((env.parent/'compose.yaml').read_bytes(), COMPOSE.read_bytes())
+        image = next(script.parent.glob('*arm64.docker.tar.gz'))
+        image.write_bytes(b'broken')
+        self.assertIn('校验失败', self.install('--upgrade', script=script, rc=1))
+        image.unlink()
+        self.assertIn('离线包不完整', self.install('--upgrade', script=script, rc=1))
+        self.assertEqual(env.read_bytes(), before)
+        self.assertNotIn(' pull', (self.root/'docker.trace').read_text())
+
+    def test_existing_no_silent_upgrade_or_custom_launcher_changes(self):
+        env = self.deployment()
+        launcher = self.root/'nodehub.sh'
+        launcher.write_bytes(SCRIPT.read_bytes())
+        custom = env.parent/'install.sh'
+        custom.write_text('user script')
+        link = env.parent/'install-online.sh'
+        link.symlink_to(custom)
+        self.assertIn('--upgrade', self.install(script=launcher, rc=1))
+        self.assertFalse((env.parent/'curl.log').exists())
+        self.install(script=launcher, answers='0')
+        self.assertEqual(custom.read_text(), 'user script')
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.resolve(), custom)
 
     def test_menu_reconfigure_and_lookup(self):
         env = self.deployment()

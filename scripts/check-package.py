@@ -34,15 +34,20 @@ def verify(out: Path, version: str) -> None:
     with zipfile.ZipFile(out / f"{name}-docker.zip") as archive:
         root = f"{name}-docker/"
         checks = archive.read(root + "SHA256SUMS").decode().splitlines()
-        if len(checks) + 1 != len(archive.namelist()):
+        if len(checks) + 1 != len(archive.namelist()) or root + "install.sh" not in archive.namelist():
             raise ValueError("Incomplete Docker bundle checksum file")
+        installer = archive.read(root + "install.sh")
+        if (installer.count(b"\noffline=true\n") != 1 or
+                installer.replace(b"\noffline=true\n", b"\noffline=false\n") != (out / "install-online.sh").read_bytes()):
+            raise ValueError("Offline and online menus differ")
         for row in checks:
             digest, path = row.split("  ", 1)
             entry = archive.read(root + path)
             if digest != sha256(entry).hexdigest():
                 raise ValueError(f"Docker bundle mismatch: {path}")
-            disk = (out / path if path.endswith(".docker.tar.gz") else
-                    Path("scripts/install-docker.sh") if path == "install.sh" else Path(path))
+            if path == "install.sh":
+                continue
+            disk = out / path if path.endswith(".docker.tar.gz") else Path(path)
             if disk.read_bytes() != entry:
                 raise ValueError(f"Unexpected file in Docker bundle: {path}")
     for target in targets:

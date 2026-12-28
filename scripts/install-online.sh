@@ -2,9 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.4
-compose_sha256=67584fead27ca26333406f58190e31604ad1933e9481a39b8f6ac60379ef0de5
-offline_sha256=e81a5f04f824544af0a2c5d62a2cf4fe3f70e88f565fca54643de327309c38cd
+version=0.1.5
+# The ZIP build changes only the image source. Both editions use this menu.
+offline=false
+bundle=
+compose_sha256=929d0a177204b9afd02f342210175f921918a00cac76a34c77f90cc36a56fcfd
+offline_sha256=5b076f405612ba8f36d389fa74783e00d21ba29bf9226e823ed585fec07ce8de
 project=nodehub
 mode=
 host=
@@ -14,7 +17,7 @@ port_set=false
 funnel_port_set=false
 https_port=443
 https_set=false
-wizard=false
+interactive=false
 action=
 directory=
 instance=
@@ -32,8 +35,8 @@ volume=nodehub_nodehub-data
 
 action_help() {
     cat <<'HELP'
-NodeHub 联网安装向导。请在 Linux 服务器上运行。
-用法  sh nodehub.sh [项目目录] [选项]
+NodeHub 服务器管理菜单。请在 Linux 服务器上运行。
+用法  sh 脚本名 [项目目录] [选项]
 无参数时显示中文菜单，已有实例可以改入口或保留原配置。
 
   --upgrade              原地升级，默认沿用已有入口，可同时指定新入口和端口
@@ -80,6 +83,7 @@ valid_port() {
 ask() {
     printf '%s' "$1" >&2
     IFS= read -r answer || fail '输入结束，已取消。'
+    if [ "$answer" = q ] && [ "$interactive" = true ]; then exit 0; fi
 }
 confirm() {
     [ -t 0 ] || fail "$1"
@@ -120,7 +124,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-[ "$(uname -s)" = Linux ] || fail '请在运行 NodeHub 的 Linux 服务器上执行此向导。'
+[ "$(uname -s)" = Linux ] || fail '请在部署 NodeHub 的 Linux 服务器上打开菜单。'
 need docker
 need curl
 need sha256sum
@@ -154,6 +158,8 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        67584fead27ca26333406f58190e31604ad1933e9481a39b8f6ac60379ef0de5|\
+        e81a5f04f824544af0a2c5d62a2cf4fe3f70e88f565fca54643de327309c38cd|\
         551eadf5bcb6ba49ee1c5fd20970fd68ab6e7cde097af114d51d719740e497fc|\
         7dd3dafe5c7d195050fba134ca7b8e0bc6f68ee4c127a6039ce24965228cc899|\
         9529fe59d145702b87d377bec5064c86660a06456f49eaf7bdbae0a51faca1a9|\
@@ -182,14 +188,18 @@ inspect_project() {
     if [ -n "$containers" ]; then
         case "$containers" in *[!0-9a-f]*) fail '已有多个项目容器，未修改。' ;; esac
         info=$(nodehub_docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{range .Mounts}}{{.Name}}:{{.Destination}}{{end}}' "$containers")
-        printf '%s\n' "$info" | grep -Eq '^nodehub (ghcr.io/mini3535/)?nodehub:(0\.1\.[1234]|latest) nodehub_nodehub-data:/data$' ||
+        printf '%s\n' "$info" | grep -Eq '^nodehub (ghcr.io/mini3535/)?nodehub:(0\.1\.[12345]|latest) nodehub_nodehub-data:/data$' ||
             fail '已有容器的服务、镜像或挂载不匹配，未修改。'
     fi
     identity="$containers|$named|$networks"
 }
-# The documented command keeps the launcher in the user's home directory.
-# Preserve the original working-directory behavior for other script names.
-if [ -z "$directory" ] && [ -n "${HOME:-}" ] && [ "$0" = "$HOME/nodehub.sh" ]; then
+# Resolve old launcher links and the package path before switching projects.
+launcher=$(readlink -f "$0") || fail '无法定位安装脚本。'
+if [ "$offline" = true ]; then
+    bundle=${launcher%/*}
+fi
+if [ -z "$directory" ] && { [ "$offline" = true ] || [ "$launcher" = "${HOME:-}/nodehub.sh" ]; }; then
+    [ -n "${HOME:-}" ] || fail '请指定项目目录的绝对路径。'
     directory=$HOME/nodehub
 fi
 if [ -n "$directory" ]; then
@@ -291,8 +301,8 @@ check_port() {
     fi
 }
 choose_port() {
-    if [ "$port_set" = true ] || [ "$wizard" = false ] || [ "$mode" = keep ]; then
-        check_port || fail '可用 --port 指定其他端口，或重新运行向导。'
+    if [ "$port_set" = true ] || [ "$interactive" = false ] || [ "$mode" = keep ]; then
+        check_port || fail '可用 --port 指定其他端口，或重新打开菜单。'
         return
     fi
     suggested=$port
@@ -310,7 +320,6 @@ choose_port() {
     esac
     while :; do
         ask "$label [$suggested]，输入 q 取消。 "
-        [ "$answer" != q ] || exit 0
         port=${answer:-$suggested}
         if check_port; then return; fi
     done
@@ -370,32 +379,33 @@ previous_origin() {
 show_existing() {
     printf '当前映射  %s:%s → 容器 8787\n' "$previous_bind" "$previous_port"
     case "$previous_mode" in
-        unknown) printf '%s\n' '旧版没有保存浏览器入口，请重新选择一次。' ;;
+        unknown) printf '%s\n' '尚未保存管理网址，选 1、2 或 3 设置浏览器入口。' ;;
         *)
             (port=$previous_port; previous_origin; printf '上次配置  %s/\n' "$origin") ;;
     esac
 }
 access_menu() {
-    wizard=true
+    interactive=true
     printf '\nNodeHub v%s · 服务器安装与升级\n' "$version" >&2
+    if [ "$offline" = true ]; then printf '%s\n' '使用离线包内的镜像。' >&2; fi
     if [ "$existing" = true ]; then show_existing >&2; fi
     for common_port in 80 443; do
         if port_taken "$common_port"; then printf '端口 %s 已被占用，原服务不受影响。\n' "$common_port" >&2; fi
     done
-    printf '%s\n' '  1. 已有 HTTPS 反代 · 自有域名，可选浏览器端口' \
+    printf '%s\n' '' '选择浏览器访问方式' \
+        '  1. 使用已有 HTTPS 反代 · 域名和浏览器端口' \
         '  2. 免自有域名 HTTPS · Tailscale Funnel，需账号授权' \
-        '  3. IP + 自选端口 · HTTP 直连，仅限可信网络' \
-        '  4. 仅服务器本机 · 无外部入口' >&2
-    default=4
+        '  3. IP + 自选端口 · HTTP 直连，仅限可信网络' >&2
+    default=q
     if [ -n "$named" ] && { [ "$found" = true ] || [ -n "$containers" ]; }; then
         default=0
-        printf '%s\n' '  0. 保持原入口和端口，直接升级' >&2
+        printf '%s\n' '' '管理已有服务' '  0. 保持原入口和端口，直接升级' >&2
     fi
     if [ -n "$containers" ]; then
         printf '%s\n' '  s. 网址与状态    l. 最近日志    k. 读取首次初始化密钥' \
             '  b. 启动          r. 重启        t. 停止' >&2
     fi
-    if [ "$0" = "${HOME:-}/nodehub.sh" ] && [ -n "$containers" ]; then
+    if [ "$launcher" = "${HOME:-}/nodehub.sh" ] && [ -n "$containers" ]; then
         printf '%s\n' '  n. 添加菜单快捷命令（优先 nh，已占用则用 nhub）' >&2
     fi
     printf '%s\n' '  q. 退出' >&2
@@ -406,9 +416,8 @@ access_menu() {
             1) mode=domain ;;
             2) mode=funnel ;;
             3) mode=ip ;;
-            4) mode=local ;;
             s|l|k|b|r|t) [ -n "$containers" ] || continue; action=$answer ;;
-            n) [ "$0" = "${HOME:-}/nodehub.sh" ] && [ -n "$containers" ] || continue; action=n ;;
+            n) [ "$launcher" = "${HOME:-}/nodehub.sh" ] && [ -n "$containers" ] || continue; action=n ;;
             q) exit 0 ;;
             *) printf '%s\n' '请选择菜单中列出的选项。' >&2; continue ;;
         esac
@@ -496,15 +505,35 @@ report_entry() {
                 if [ "$1" = domain ]; then
                     printf '请将 %s 解析到服务器，核对 HTTPS 证书和反代端口 %s。\n' "$host" "$https_port" >&2
                     printf '同机反代上游  http://127.0.0.1:%s  保留原始 Host 和端口。\n' "$port" >&2
-                    printf '%s\n' '没有反代时，可重新运行向导，选 2 使用 Funnel，或选 3 在可信网络直连。' >&2
+                    printf '%s\n' '没有反代时，可重新打开菜单，选 2 使用 Funnel，或选 3 在可信网络直连。' >&2
                 else
                     printf '%s\n' '请检查 tailscale funnel status、DNS 和设备授权。' >&2
                 fi
                 return 2
             fi ;;
         local) printf '仅服务器本机可打开 %s/\n' "$origin" ;;
-        *) printf '%s\n' '旧版未记录管理网址，请在菜单中选择访问方式并保存。' ;;
+        *) printf '%s\n' '尚未保存管理网址，选 1、2 或 3 设置浏览器入口。' ;;
     esac
+}
+# Retire only exact official copies from prior installations. Do this only
+# after the replacement is healthy. Never follow or replace a custom link.
+retire_installer() {
+    old=$1
+    [ -f "$old" ] && [ ! -L "$old" ] && [ -f "$launcher" ] || return 0
+    digest=$(sha256sum "$old") || return 1
+    case "$old:${digest%% *}" in
+        install-online.sh:f627bc1250ea4587398c46aed372738400a9003bca85a8cf136c7c697102ce3e|\
+        install-online.sh:e8946227dc52a27ea03f4578e6c708107dac7356df59b9a01d6f757726f875b8|\
+        install-online.sh:9c58b7709fd04a4b637fa5c567f426eee28eab8b895ac37b6c822edb60fe83ba|\
+        install.sh:8fd80a8cb6abab8b400c65859cf30068c856149abe42c75d4dcd2fa9ba6aee1d|\
+        install.sh:9fd21d3bb604441ff43ac98ca00b4babdbfb8d105dc2d89c6bdf0694d47ce0eb|\
+        install.sh:d78741fdc0cee47d75a9bd0a9df21dd7790b0f9a3439d133219cc28d3a8ec49e) ;;
+        *) return 0 ;;
+    esac
+    cp -p "$old" "$backup/$old" && ln -s "$launcher" "$work/$old" &&
+        [ ! -L "$old" ] && [ "$(sha256sum "$old")" = "$digest" ] &&
+        mv -f "$work/$old" "$old" || return 1
+    printf '已将 %s 切换到新菜单，原脚本已备份。\n' "$old"
 }
 # Install a launcher only on explicit request. Never replace an existing command.
 shortcut() {
@@ -570,17 +599,17 @@ read_ports
 if [ -z "$mode" ] && [ "$upgrade" = false ] && [ -t 0 ]; then
     access_menu
     if [ -n "$action" ]; then manage; fi
-elif [ -z "$mode" ] && [ "$existing" = true ]; then
+elif [ -z "$mode" ] && [ "$upgrade" = true ]; then
     [ "$found" = true ] || [ -n "$containers" ] || fail '已有资源但缺少原配置，请指定 --upgrade 和访问方式。'
     mode=keep
 fi
-[ -n "$mode" ] || fail '请在服务器交互终端运行，或使用 --ip、--domain、--funnel 或 --local。'
+[ -n "$mode" ] || fail '请在交互终端打开菜单。非交互安装请指定访问方式，升级请传入 --upgrade。'
 if [ "$existing" = true ]; then
     if [ -n "$named" ]; then
         printf '%s\n' '发现已有 NodeHub，将在原项目升级，保留原数据卷。'
     else
         printf '%s\n' '只找到原清单或网络，没有找到原数据卷。继续会新建空数据卷。' >&2
-        if [ "$wizard" = true ]; then confirm '请确认原数据位置。'
+        if [ "$interactive" = true ]; then confirm '请确认原数据位置。'
         else [ "$upgrade" = true ] && [ "$mode" != keep ] || fail '请确认原数据位置。要新建数据卷，请同时指定 --upgrade 和访问方式。'
         fi
     fi
@@ -693,11 +722,22 @@ trap 'exit 143' TERM
 mkdir .nodehub-install.lock 2>/dev/null || fail '当前目录已有安装进程或锁。请确认安装已停止后再处理锁目录。'
 locked=true
 work=$(mktemp -d ./.nodehub-install.XXXXXXXX)
-release_url="https://github.com/mini3535/nodehub/releases/download/v$version"
-printf '下载并核对 NodeHub v%s 的 Compose 文件。\n' "$version"
-curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --connect-timeout 10 --max-time 60 --retry 2 -o "$work/compose.yaml" "$release_url/compose.ghcr.yaml"
-(cd "$work" && printf '%s  compose.yaml\n' "$compose_sha256" | sha256sum -c - >/dev/null) || fail 'Compose 文件校验失败。未启动容器。'
+if [ "$offline" = true ]; then
+    image="nodehub-v$version-linux-${platform#linux/}.docker.tar.gz"
+    printf '正在校验离线包并准备 %s 镜像。\n' "$platform"
+    [ -f "$bundle/$image" ] && [ -f "$bundle/compose.yaml" ] && [ -f "$bundle/SHA256SUMS" ] || fail '离线包不完整，请重新解压官方 ZIP。'
+    (cd "$bundle" && awk -v file="$image" '$2==file {n++} END {exit n!=1}' SHA256SUMS &&
+        sha256sum -c SHA256SUMS >/dev/null) || fail '离线包校验失败。原服务未变更。'
+    cp "$bundle/compose.yaml" "$work/compose.yaml"
+    expected=$offline_sha256
+else
+    release_url="https://github.com/mini3535/nodehub/releases/download/v$version"
+    printf '下载并核对 NodeHub v%s 的 Compose 文件。\n' "$version"
+    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time 60 --retry 2 -o "$work/compose.yaml" "$release_url/compose.ghcr.yaml"
+    expected=$compose_sha256
+fi
+(cd "$work" && printf '%s  compose.yaml\n' "$expected" | sha256sum -c - >/dev/null) || fail 'Compose 文件校验失败。未启动容器。'
 if [ -f .env ]; then
     awk '!/^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT)=/' .env > "$work/.env"
 else
@@ -711,12 +751,17 @@ case "$entry" in
     unknown) host=; https_port= ;;
 esac
 printf 'NODEHUB_ENTRY=%s\nNODEHUB_HOST=%s\nNODEHUB_HTTPS_PORT=%s\n' "$entry" "$host" "$https_port" >> "$work/.env"
-# Pull and validate before touching the active deployment.
+# Validate configuration and stage the image before changing live files.
 (
     cd "$work"
     manifest=compose.yaml
     nodehub_compose config --quiet
-    nodehub_compose pull || fail '拉取失败。原服务未变更，请检查 GHCR 连通性后重试。'
+    if [ "$offline" = true ]; then
+        nodehub_docker load -i "$bundle/$image" || fail '本地镜像载入失败。原服务未变更。'
+        [ "$(nodehub_docker image inspect --format '{{.Os}}/{{.Architecture}}' "nodehub:$version")" = "$platform" ] || fail '离线镜像与服务器架构不符。'
+    else
+        nodehub_compose pull || fail '拉取失败。原服务未变更，请检查 GHCR 连通性后重试。'
+    fi
 )
 inspect_project
 [ "$identity" = "$initial" ] || fail '部署状态已变化，请重新运行。'
@@ -743,10 +788,17 @@ published=$(nodehub_compose port nodehub 8787)
 probe "http://127.0.0.1:$port" || fail "服务器本机端口 $port 验证失败。$probe_error。"
 rollback=false
 printf '\nNodeHub 已启动。宿主机端口映射为 %s\n' "$published"
+if [ -n "$backup" ] && { [ "$launcher" = "${HOME:-}/nodehub.sh" ] || [ "$offline" = true ]; }; then
+    for old_file in install-online.sh install.sh; do
+        retire_installer "$old_file" || printf '未能切换 %s，请使用 %s。\n' "$old_file" "$launcher" >&2
+    done
+fi
 if [ -n "$named" ]; then printf '%s\n' '升级完成。已有管理员请直接使用原密码登录。'; fi
 printf '项目目录  %s\n' "$PWD"
-if [ "$0" = "${HOME:-}/nodehub.sh" ]; then
+if [ "$launcher" = "${HOME:-}/nodehub.sh" ]; then
     printf '%s\n' '下次运行 sh ~/nodehub.sh 可查看网址或更改端口。选 n 可添加快捷命令。关闭终端后服务继续运行。'
+elif [ "$offline" = true ]; then
+    printf '请保留离线包目录。下次用 sh "%s" 打开管理菜单。关闭终端后服务继续运行。\n' "$launcher"
 else
     printf '%s\n' '下次可重新运行此脚本查看网址或更改端口。关闭终端后服务继续运行。'
 fi

@@ -8,13 +8,15 @@ work=$(mktemp -d)
 image="nodehub:$version"
 registry="ghcr.io/mini3535/nodehub:$version"
 old_registry=ghcr.io/mini3535/nodehub:0.1.2
-export COMPOSE_PROJECT_NAME="nodehub-test-$$"
+unset COMPOSE_PROJECT_NAME COMPOSE_FILE
 bundle="$work/nodehub-v$version-docker"
-export COMPOSE_FILE="$bundle/compose.yaml"
+offline_dir="$work/offline-project"
+mkdir -p "$offline_dir"
+manifest="$offline_dir/compose.yaml"
 caddy_pid=
 nodehub_cleanup() {
     if [ -n "$caddy_pid" ]; then kill "$caddy_pid" 2>/dev/null || true; wait "$caddy_pid" 2>/dev/null || true; fi
-    if [ -f "${COMPOSE_FILE:-}" ]; then docker compose down --volumes || true; fi
+    if [ -f "$manifest" ]; then docker compose -f "$manifest" down --volumes || true; fi
     rm -rf "$work"
 }
 trap nodehub_cleanup EXIT
@@ -31,13 +33,13 @@ unzip -q "nodehub-v$version-docker.zip" -d "$work"
 install_output="$work/install.log"
 nodehub_http() { curl --noproxy '*' --fail --silent --show-error --max-time 10 "$@"; }
 nodehub_install() {
-    if ! sh "$bundle/install.sh" "$@" >"$install_output" 2>&1; then
+    if ! sh "$bundle/install.sh" "$offline_dir" "$@" >"$install_output" 2>&1; then
         cat "$install_output" >&2
         exit 1
     fi
 }
 nodehub_reject_install() {
-    if sh "$bundle/install.sh" "$@" >"$install_output" 2>&1; then
+    if sh "$bundle/install.sh" "$offline_dir" "$@" >"$install_output" 2>&1; then
         echo 'Installer unexpectedly accepted these arguments or an existing deployment.' >&2
         exit 1
     fi
@@ -52,58 +54,56 @@ nodehub_reject_install --domain panel.example.org --https-port 0
 nodehub_reject_install --domain panel.example.org --https-port 8969 --port 8969
 nodehub_reject_install --port 0
 nodehub_reject_install --ip 192.0.2.10 --domain panel.example.org
-test ! -e "$bundle/.env"
-printf '%s\n' 'NODEHUB_PORT=18886' >"$bundle/.env"
-nodehub_reject_install --ip 192.0.2.10
+test ! -e "$offline_dir/.env"
+printf '%s\n' 'NODEHUB_PORT=18886' >"$offline_dir/.env"
+nodehub_reject_install --ip 192.0.2.10 --confirm-ip
 grep -q '已有 .env' "$install_output"
-grep -qx 'NODEHUB_PORT=18886' "$bundle/.env"
-rm "$bundle/.env"
+grep -qx 'NODEHUB_PORT=18886' "$offline_dir/.env"
+rm "$offline_dir/.env"
 
 host_ip=$(ip -4 route get 192.0.2.1 | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
 test -n "$host_ip"
-nodehub_install
+nodehub_install --local
 cat "$install_output"
 grep -q 'http://127.0.0.1:8787/' "$install_output"
-published=$(docker compose port nodehub 8787)
+offline_compose() { docker compose -f "$manifest" "$@"; }
+published=$(offline_compose port nodehub 8787)
 printf 'Default publish result: %s\n' "$published"
 test "$published" = '127.0.0.1:8787'
 nodehub_http http://127.0.0.1:8787/healthz >/dev/null
 if nodehub_http "http://$host_ip:8787/healthz" 2>/dev/null; then
-    echo 'Default loopback binding is exposed on the primary interface.' >&2
+    echo 'Loopback binding is exposed on the primary interface.' >&2
     exit 1
 fi
-nodehub_reject_install --port 18001
-cat "$install_output"
-grep -q '已有同名' "$install_output"
-test ! -e "$bundle/.env"
-docker compose down
-nodehub_reject_install --port 18001
-cat "$install_output"
-grep -q '已有同名' "$install_output"
-test ! -e "$bundle/.env"
-docker compose down --volumes
-printf '%s\n' 'Default bind, validation and protection of an existing container or volume passed.'
+nodehub_reject_install --local --port 18001
+grep -q '发现已有' "$install_output"
+grep -qx 'NODEHUB_PORT=8787' "$offline_dir/.env"
+offline_compose down
+nodehub_reject_install --local --port 18001
+grep -q '发现已有' "$install_output"
+grep -qx 'NODEHUB_PORT=8787' "$offline_dir/.env"
+printf '%s\n' 'Loopback bind, validation and protection of an existing container or volume passed.'
 
-nodehub_install --ip "$host_ip" --port 18787
+nodehub_install --upgrade --ip "$host_ip" --port 18787 --confirm-ip
 grep -Fq "http://$host_ip:18787/" "$install_output"
 origin="http://$host_ip:18787"
 nodehub_http "$origin/" | grep '<title>NodeHub' >/dev/null
 nodehub_http "$origin/api/session" | jq -e --arg v "$version" '.version==$v and .requiresKey and (.initialized | not)' >/dev/null
-docker compose down --volumes
-rm "$bundle/.env"
+nodehub_install --upgrade
+grep -Fq "http://$host_ip:18787/" "$install_output"
+nodehub_install --status
+grep -Fq "http://$host_ip:18787/" "$install_output"
+test ! -e "$bundle/.env"
+(cd "$bundle" && sha256sum -c SHA256SUMS)
+offline_compose down --volumes
+printf '%s\n' 'Offline IP reconfiguration, status, repeat upgrade and unchanged package passed.'
 
 host=panel.example.org
-nodehub_install --domain "$host" --port 18788 --https-port 18443
-grep -Fq "https://$host:18443/" "$install_output"
-grep -qx 'COOKIE_SECURE=true' "$bundle/.env"
-test "$(docker compose port nodehub 8787)" = '127.0.0.1:18788'
-docker compose down --volumes
-rm "$bundle/.env"
-printf '%s\n' 'IPv4 on a custom port and fresh domain installer configuration passed.'
-
 # Upgrade a previous release in place. Keep credentials and device URLs out of logs.
 cp compose.ghcr.yaml "$bundle/compose.ghcr.yaml"
 export COMPOSE_FILE="$bundle/compose.ghcr.yaml"
+manifest=$COMPOSE_FILE
+export COMPOSE_PROJECT_NAME="nodehub-test-$$"
 test "$(docker compose config --images)" = "$registry"
 cp "$COMPOSE_FILE" "$work/new-compose.yaml"
 nodehub_http --location https://github.com/mini3535/nodehub/releases/download/v0.1.2/compose.ghcr.yaml -o "$COMPOSE_FILE"
@@ -207,6 +207,7 @@ if ! wizard --domain "$host" --port 18788 >"$work/log" 2>&1; then
     exit 1
 fi
 export COMPOSE_FILE="$work/new/compose.yaml"
+manifest=$COMPOSE_FILE
 cat "$work/log"
 grep -Fq '已通过 HTTPS 验证，在浏览器打开 https://panel.example.org/' "$work/log"
 test "$(docker compose port nodehub 8787)" = 127.0.0.1:18788
@@ -239,4 +240,10 @@ grep -Fq "http://$host_ip:18969/" "$work/ip"
 printf '%s\n' 'Custom HTTPS, occupied port, reconfiguration and IP access with existing data passed.'
 docker compose down
 reject_repeat
-echo 'Online wizard, TLS setup and volume protection passed.'
+# Reuse the online installation with the offline installer and the real Caddy proxy.
+(unset COMPOSE_FILE; sh "$bundle/install.sh" "$work/new" --upgrade --domain "$host" --port 18788 --https-port 18443) >"$work/offline-log"
+grep -Fq '已通过 HTTPS 验证，在浏览器打开 https://panel.example.org:18443/' "$work/offline-log"
+grep -qx 'COOKIE_SECURE=true' "$work/new/.env"
+test "$(docker compose config --images)" = "$image"
+"$REAL_CURL" --noproxy '*' --resolve "$host:18443:127.0.0.1" --cacert "$ca" -fsS "https://$host:18443/api/session" | jq -e .initialized >/dev/null
+printf '%s\n' 'Shared installation menu, HTTPS, preserved data and offline upgrades passed.'

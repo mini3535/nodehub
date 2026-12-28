@@ -51,6 +51,8 @@ go run ./scripts/loadcheck -bin ./bin/nodehub -idle 5m
 
 ## 构建发行包
 
+修改服务器菜单时只需编辑 `scripts/install-online.sh`。运行 `python3 scripts/check-online.py -v` 检查交互、升级、端口和离线包。打包时只切换镜像来源，`scripts/check-package.py` 会逐字核对其余代码是否一致。
+
 在仓库根目录运行 `./scripts/release.sh`。默认输出目录为 `.release`，也可以把空目录路径作为第一个参数传入。设置 `BROWSER_TEST=1` 可同时执行浏览器测试。设置 `DOCKER_IMAGES=1` 后使用 Docker Buildx 导出两种离线镜像与整合安装包，不会修改本地镜像标签或推送到镜像仓库。新增源码路径时请同步更新 `scripts/archive.py` 的打包清单。
 
 GitHub Actions 在主分支测试通过后更新 Pages。手动运行 `build-and-test` 会额外生成并检查发行包，归档可从该次运行的 `release-files` 下载。推送与程序版本匹配的 `v主版本.次版本.修订号` 标签会在测试通过后将同两份镜像发布到 GHCR。只给镜像发布任务授予包写入权限。发行前核对 `SHA256SUMS`，再将本次标签构建的完整文件集上传到对应的 GitHub Release。

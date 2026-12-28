@@ -5,6 +5,13 @@ import sys
 import zipfile
 
 
+def offline_installer() -> bytes:
+    script = Path("scripts/install-online.sh").read_bytes()
+    if script.count(b"\noffline=false\n") != 1:
+        raise ValueError("Missing installer source switch")
+    return script.replace(b"\noffline=false\n", b"\noffline=true\n")
+
+
 def offline_bundle(out: Path, name: str, images: list[Path]) -> Path:
     root = f"{name}-docker"
     target = out / f"{root}.zip"
@@ -13,9 +20,11 @@ def offline_bundle(out: Path, name: str, images: list[Path]) -> Path:
         "compose.yaml", ".env.example", "deploy/Caddyfile", "deploy/Caddyfile.panel", "docs/DEPLOY.md", "docs/BACKUP.md",
         "SECURITY.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
     )})
-    files["install.sh"] = Path("scripts/install-docker.sh")
-    checksums = []
+    script = offline_installer()
+    checksums = [f"{sha256(script).hexdigest()}  install.sh\n"]
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        installer = zipfile.ZipInfo.from_file("scripts/install-online.sh", f"{root}/install.sh")
+        archive.writestr(installer, script, compress_type=zipfile.ZIP_DEFLATED)
         for relative, path in files.items():
             checksums.append(f"{sha256(path.read_bytes()).hexdigest()}  {relative}\n")
             archive.write(path, f"{root}/{relative}", zipfile.ZIP_STORED if path in images else zipfile.ZIP_DEFLATED)
@@ -62,8 +71,9 @@ def bundle(out: Path, version: str) -> None:
     installer = out / "install-online.sh"
     if installer.read_bytes() != Path("scripts/install-online.sh").read_bytes() or (
             f"version={version}\n" not in installer.read_text() or
-            f"compose_sha256={sha256(registry.read_bytes()).hexdigest()}\n" not in installer.read_text()):
-        raise ValueError("Online installer version or Compose digest mismatch")
+            f"compose_sha256={sha256(registry.read_bytes()).hexdigest()}\n" not in installer.read_text() or
+            f"offline_sha256={sha256(compose.read_bytes()).hexdigest()}\n" not in installer.read_text()):
+        raise ValueError("Installer version or Compose digest mismatch")
     artifacts.extend((compose, registry, panel, installer))
     with (out / 'SHA256SUMS').open('w', encoding='utf-8') as checksum:
         for artifact in artifacts:
