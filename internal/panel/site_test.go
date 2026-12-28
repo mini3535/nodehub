@@ -89,6 +89,27 @@ func (h *harness) init() {
 	h.t.Helper()
 	h.call("/api/setup", map[string]string{"password": "test-only-passphrase"}, 200)
 }
+func TestHealthMatchesOneInstance(t *testing.T) {
+	marker := func(h *harness) string {
+		t.Helper()
+		res, err := h.client.Get(h.ts.URL + "/healthz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		id := res.Header.Get("X-NodeHub-Instance")
+		if res.StatusCode != 200 || res.Header.Get("X-NodeHub-Version") != Version || len(id) != 32 || !strings.Contains(res.Header.Get("Cache-Control"), "no-store") {
+			t.Fatal("missing health marker")
+		}
+		return id
+	}
+	h := setup(t, t.TempDir(), true)
+	id := marker(h)
+	if marker(h) != id || marker(setup(t, t.TempDir(), true)) == id {
+		t.Fatal("health marker must identify a single running instance")
+	}
+}
+
 func TestSessions(t *testing.T) {
 	dir := t.TempDir()
 	h := setup(t, dir, true)

@@ -27,7 +27,7 @@ import (
 	"nodehub/internal/catalog"
 )
 
-const Version = "0.1.3"
+const Version = "0.1.4"
 const retained = 10
 
 type Options struct {

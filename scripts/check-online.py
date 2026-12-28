@@ -1,6 +1,7 @@
 """Exercise the installer without a Docker daemon, a tailnet or network access."""
 import hashlib
 import os
+import pty
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,6 +21,7 @@ class Installer(unittest.TestCase):
         self.root = Path(tmp.name)
         self.env = dict(PATH=str(self.root) + ':' + os.environ['PATH'], YAML=str(COMPOSE), V=VERSION)
         self.stub('uname', 'echo Linux')
+        self.stub('ss', 'for p in $LISTEN; do echo "LISTEN 0 128 0.0.0.0:$p 0.0.0.0:*"; done')
         self.stub('timeout', 'shift 2; exec "$@"')
         self.stub('sleep', 'exit 0')
         self.stub('sha256sum', 'exec shasum -a 256 "$@"')
@@ -31,6 +33,8 @@ case "$*" in
     'context inspect'*) echo unix:///var/run/docker.sock ;;
     *Server.Os*) echo linux/arm64 ;;
     *Server.Version*) echo 29.0 ;;
+    'ps --no-trunc --format'*) echo "$DOCKER_PORTS" ;;
+    'exec '*-version) echo NodeHub "$V" ;;
     'ps '*volume=*) echo "$USERS" ;;
     'ps '*) echo "$EXISTING" ;;
     'volume ls -q'*) echo "$LABELED" ;;
@@ -39,8 +43,8 @@ case "$*" in
     'network inspect'*) echo default ;;
     'inspect '*config_files*) echo "$ORIGINAL" ;;
     'inspect '*State.Running*) echo true ;;
-    'inspect '*PortBindings*) echo 127.0.0.1:8969 ;;
-    'inspect '*COOKIE_SECURE*) echo COOKIE_SECURE=true ;;
+    'inspect '*PortBindings*) echo "${BINDING:-127.0.0.1:8969}" ;;
+    'inspect '*COOKIE_SECURE*) echo COOKIE_SECURE="${LIVE_SECURE:-true}" ;;
     'inspect '*) echo "nodehub ghcr.io/mini3535/nodehub:0.1.2 $MOUNT" ;;
     *' pull') exit "${PULL_RC:-0}" ;;
     *' -healthcheck') exit "${HEALTH_RC:-0}" ;;
@@ -53,10 +57,16 @@ esac
 ''')
         self.stub('curl', r'''
 echo "$*" >> curl.log
+case "$*" in
+    *http://127.0.0.1:*) V=$LOCAL_V; HTTP=$LOCAL_HTTP; TITLE=NodeHub; MARKER=0123456789abcdef0123456789abcdef ;;
+    *) TITLE=${TITLE:-NodeHub} ;;
+esac
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) cp "$YAML" "$2"; exit 0 ;;
-    --dump-header) printf 'X-NodeHub-Version: %s\r\n' "$V" > "$2"; echo "$HTTP"; exit 0 ;;
+    --output) if test "$2" != /dev/null; then printf '<title>%s</title>' "$TITLE" > "$2"; fi ;;
+    --dump-header) printf 'X-NodeHub-Version: %s\r\nX-NodeHub-Instance: %s\r\n' "$V" "$MARKER" > "$2" ;;
+    https://*|http://*) echo "$HTTP"; exit 0 ;;
   esac
   shift
 done
@@ -83,9 +93,15 @@ esac
         file.write_text('#!/bin/sh\nset -e\n' + script + '\n')
         file.chmod(0o700)
 
-    def install(self, *args, rc=0, **env):
-        result = subprocess.run(['sh', str(SCRIPT), *args], env={**self.env, 'PRE':'null', 'HTTP':'200', **env},
-                                cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=12)
+    def install(self, *args, rc=0, answers=None, script=SCRIPT, **env):
+        stdin = subprocess.DEVNULL
+        if answers is not None:
+            master, stdin = pty.openpty()
+            self.addCleanup(os.close, master)
+            self.addCleanup(os.close, stdin)
+            os.write(master, (answers + '\n').encode())
+        result = subprocess.run(['sh', str(script), *args], env={**self.env, 'PRE':'null', 'HTTP':'200', 'MARKER':'0123456789abcdef0123456789abcdef', 'LOCAL_V':VERSION, 'LOCAL_HTTP':'200', **env},
+                                cwd=self.root, stdin=stdin, capture_output=True, text=True, timeout=12)
         self.assertEqual(result.returncode, rc, result.stdout + result.stderr)
         self.assertFalse((self.root / '.nodehub-install.lock').exists())
         return result.stdout + result.stderr
@@ -166,6 +182,103 @@ esac
                      VOLUME=volume, LABELED=volume)
         self.assertIn('NODEHUB_PORT=8969', (self.root / '.env').read_text())
 
+    def test_shortcut_keeps_existing_command(self):
+        self.deployment()
+        self.stub('id', 'echo 1000')
+        self.stub('ln', 'test $1 = -T && shift; exec /bin/ln "$@"')
+        home = self.root / 'home'
+        folder = home / '.local/bin'
+        folder.mkdir(parents=True)
+        self.env.update(PATH=str(folder)+':'+self.env['PATH'], HOME=str(home))
+        launcher = home / 'nodehub.sh'
+        launcher.write_bytes(SCRIPT.read_bytes())
+        (folder / 'nh').write_text('reserved')
+        out = self.install(script=launcher, answers='n')
+        self.assertIn('下次在服务器输入 nhub',out)
+        self.assertIn('n. 添加菜单快捷命令',out)
+        self.assertEqual((folder / 'nh').read_text(),'reserved')
+        self.assertTrue(os.access(folder / 'nhub',os.X_OK))
+        self.assertTrue((home / 'nodehub').is_dir())
+        self.install(script=launcher, answers='n', rc=1)
+        self.install(script=folder / 'nhub', answers='q')
+
+    def test_menu_direct_retry_and_create_directory(self):
+        directory = self.root / 'my nodehub'
+        out = self.install(str(directory), answers='3\n192.0.2.1\n0\n80\n443\n8969\nyes', LISTEN='80 443 8787')
+        self.assertIn('端口 80 已被占用', out)
+        self.assertIn('端口 443 已被占用', out)
+        self.assertIn('[8788]', out)
+        self.assertIn('http://192.0.2.1:8969/', out)
+        self.assertIn('NODEHUB_PORT=8969', (directory / '.env').read_text())
+        self.assertIn('NODEHUB_HOST=192.0.2.1', (directory / '.env').read_text())
+        self.assertNotIn('show-setup-key', (directory / 'docker.log').read_text())
+
+    def test_menu_reconfigure_and_lookup(self):
+        env = self.deployment()
+        out = self.install(answers='3\n192.0.2.1\n\nyes', LISTEN='80 443 8969')
+        self.assertIn('http://192.0.2.1:8969/', out)
+        self.assertIn('COOKIE_SECURE=false', env.read_text())
+        self.assertIn('NODEHUB_BIND=0.0.0.0', env.read_text())
+        self.env.update(BINDING='0.0.0.0:8969', LIVE_SECURE='false')
+        log = env.parent / 'docker.log'
+        log.write_text('')
+        for out in (self.install('--status'), self.install(answers='s')):
+            self.assertIn('http://192.0.2.1:8969/', out)
+        self.assertNotIn(' pull', log.read_text())
+        self.assertNotIn(' up ', log.read_text())
+        out = self.install(answers='0', LISTEN='80 443 8969')
+        self.assertIn('http://192.0.2.1:8969/', out)
+        self.assertIn('PUBLIC_BASE_URL=https://sub.example.org', env.read_text())
+
+    def test_menu_custom_https(self):
+        env = self.deployment()
+        out = self.install(answers='1\npanel.example.org\n8443\n8443\n8969', LISTEN='80 443 8443 8969')
+        self.assertIn('必须不同', out)
+        self.assertIn('在浏览器打开 https://panel.example.org:8443/', out)
+        self.assertIn('NODEHUB_PORT=8969', env.read_text())
+        self.assertIn('NODEHUB_HTTPS_PORT=8443', env.read_text())
+        self.assertIn('https://panel.example.org:8443/healthz', (env.parent / 'curl.log').read_text())
+        self.assertIn('在浏览器打开 https://panel.example.org:8443/', self.install('--upgrade'))
+
+    def test_occupied_ports(self):
+        env = self.deployment()
+        before = env.read_bytes()
+        for opts in [dict(LISTEN='18789'),dict(DOCKER_PORTS='other 0.0.0.0:18789->80/tcp'),
+                     dict(DOCKER_PORTS='other 0.0.0.0:18780-18790->20-30/tcp')]:
+            self.assertIn('18789 已被占用', self.install('--upgrade', '--local', '--port', '18789', rc=1, **opts))
+        self.assertEqual(env.read_bytes(), before)
+        self.assertFalse((env.parent / 'curl.log').exists())
+        self.assertIn('127.0.0.1:8969', self.install('--upgrade', '--local', '--port', '8969', LISTEN='8969'))
+
+    def test_website_mismatch(self):
+        env = self.deployment()
+        for extra in [dict(V=''), dict(TITLE='Under construction'), dict(MARKER='a'*32), dict(HTTP='302')]:
+            out = self.install('--upgrade','--domain','panel.example.org','--https-port','9443',rc=2,**extra)
+            self.assertIn('尚未通过 HTTPS',out)
+            self.assertNotIn('在浏览器打开',out)
+            self.assertNotIn('show-setup-key',out)
+            self.assertIn('https://panel.example.org:9443/',out)
+            self.assertIn('http://127.0.0.1:8969',out)
+        self.assertIn('COOKIE_SECURE=true',env.read_text())
+
+    def test_cancel_and_invalid(self):
+        env = self.deployment()
+        before = env.read_bytes()
+        self.install(answers='q')
+        self.install(answers='3\n192.0.2.1\n8969\nno', rc=1)
+        for args in [['--upgrade','--domain','panel.example.org','--https-port','65536'],
+                     ['--upgrade','--local','--https-port','8969'], ['--status','--port','8969']]:
+            self.install(*args,rc=1)
+        self.assertEqual(env.read_bytes(),before)
+        self.assertFalse((env.parent / 'curl.log').exists())
+
+    def test_local_failure_rollback(self):
+        env = self.deployment()
+        before = env.read_bytes()
+        out = self.install('--upgrade','--local','--port','18889', LOCAL_HTTP='404',rc=1)
+        self.assertIn('还原原配置',out)
+        self.assertEqual(env.read_bytes(),before)
+
     def test_funnel_conflicts(self):
         for config in ['{"TCP":{"443":{"HTTPS":true}}}', '{"Web":{"a:443":{}}}',
                        '{"AllowFunnel":{"a:443":true}}','{"Foreground":{"a":{"TCP":{"443":{}}}}}',
@@ -189,7 +302,7 @@ esac
         self.assertNotIn('已通过 HTTPS',out)
 
     def test_domain(self):
-        out = self.install('--domain','panel.example.org', HTTP='302')
+        out = self.install('--domain','panel.example.org', HTTP='302', rc=2)
         self.assertIn('尚未通过 HTTPS',out)
         self.assertIn('http://127.0.0.1:8787',out)
         self.assertFalse((self.root / 'ts.log').exists())

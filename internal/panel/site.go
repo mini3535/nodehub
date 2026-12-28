@@ -20,6 +20,8 @@ type Site struct {
 	auth    *auth
 	files   http.Handler
 	sources *sourceStore
+	// Public, process-local marker for matching the proxy to the local instance.
+	instance string
 }
 
 func NewSite(s *Store, assets fs.FS) (*Site, error) {
@@ -27,7 +29,10 @@ func NewSite(s *Store, assets fs.FS) (*Site, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Site{s, a, http.FileServerFS(assets), newSources()}, nil
+	return &Site{
+		store: s, auth: a, files: http.FileServerFS(assets), sources: newSources(),
+		instance: fmt.Sprintf("%x", random32()[:16]),
+	}, nil
 }
 func (s *Store) read() Data { s.mu.RLock(); defer s.mu.RUnlock(); return s.data }
 
@@ -124,6 +129,7 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "/healthz" {
 		h.Set("X-NodeHub-Version", Version)
+		h.Set("X-NodeHub-Instance", s.instance)
 		respond(w, 200, okResponse)
 		return
 	}

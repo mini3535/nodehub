@@ -5,10 +5,11 @@ cd "$(dirname "$0")"
 
 nodehub_usage() {
     cat <<'HELP'
-用法：sh install.sh [--ip 服务器IPv4 | --domain 域名] [--port 宿主机端口]
+用法：sh install.sh [--ip 服务器IPv4 | --domain 域名] [--port 宿主机端口] [--https-port 浏览器端口]
   默认          仅绑定服务器本机 127.0.0.1:8787。
   --ip          绑定全部 IPv4 网卡并显示 HTTP 地址。请先限制防火墙来源。
   --domain      保留本机绑定并启用安全 Cookie。需另行配置 DNS 和 HTTPS 反代。
+  --https-port  已有反代的浏览器 HTTPS 端口，默认 443。
   --port        修改宿主机端口，默认 8787。
 以上选项用于新安装并写入 .env。已有 .env 时可不带参数运行。
 HELP
@@ -33,6 +34,8 @@ nodehub_valid_domain() {
 mode=local
 host=
 port=8787
+https_port=443
+https_set=false
 write_env=false
 has_port=false
 while [ "$#" -gt 0 ]; do
@@ -54,18 +57,33 @@ while [ "$#" -gt 0 ]; do
             host=$2
             write_env=true
             shift 2 ;;
-        --port)
-            [ "$has_port" = false ] || nodehub_fail '只能指定一个端口。'
-            [ "$#" -ge 2 ] || nodehub_fail '--port 缺少端口号。'
+        --port|--https-port)
+            [ "$#" -ge 2 ] || nodehub_fail "$1 缺少端口号。"
             case "$2" in ''|0*|*[!0-9]*|??????*) nodehub_fail '端口必须为 1 到 65535 的整数。' ;; esac
             [ "$2" -le 65535 ] || nodehub_fail '端口必须为 1 到 65535 的整数。'
-            port=$2
-            has_port=true
+            if [ "$1" = --https-port ]; then
+                [ "$https_set" = false ] || nodehub_fail '只能指定一个 HTTPS 端口。'
+                https_port=$2
+                https_set=true
+            else
+                [ "$has_port" = false ] || nodehub_fail '只能指定一个宿主机端口。'
+                port=$2
+                has_port=true
+            fi
             write_env=true
             shift 2 ;;
         *) nodehub_usage >&2; nodehub_fail "未知选项 $1。" ;;
     esac
 done
+
+if [ "$mode" = domain ]; then
+    [ "$port" != "$https_port" ] || nodehub_fail '同机反代的 HTTPS 端口和本机端口必须不同。'
+    origin="https://$host"
+    if [ "$https_port" != 443 ]; then origin="$origin:$https_port"; fi
+else
+    [ "$https_set" = false ] || nodehub_fail '--https-port 只能配合 --domain 使用。'
+    https_port=
+fi
 
 if command -v sha256sum >/dev/null 2>&1; then
     sha256sum -c SHA256SUMS
@@ -107,6 +125,7 @@ if [ "$write_env" = true ]; then
     if [ "$mode" = ip ]; then bind=0.0.0.0; fi
     if [ "$mode" = domain ]; then secure=true; fi
     (umask 077; set -C; printf 'NODEHUB_BIND=%s\nNODEHUB_PORT=%s\nCOOKIE_SECURE=%s\n' "$bind" "$port" "$secure" > .env)
+    printf 'NODEHUB_ENTRY=%s\nNODEHUB_HOST=%s\nNODEHUB_HTTPS_PORT=%s\n' "$mode" "$host" "$https_port" >> .env
     nodehub_compose config --quiet
 fi
 docker load -i "$1"
@@ -120,7 +139,7 @@ case "$mode" in
         printf '%s\n' '此地址使用明文 HTTP。请限制端口来源，长期远程管理建议使用 HTTPS。' ;;
     domain)
         printf '请将 %s 解析到服务器，并将 HTTPS 反代指向 127.0.0.1:%s。\n' "$host" "$port"
-        printf 'DNS 和 HTTPS 配置完成后，在浏览器打开 https://%s/\n' "$host"
+        printf '待核对地址  %s/（请在反代配置端口 %s）。离线安装器未验证公网入口。\n' "$origin" "$https_port"
         printf '%s\n' '反代示例见 deploy/Caddyfile.panel。' ;;
     local)
         if [ "$write_env" = true ] || { [ ! -e .env ] && [ -z "${COMPOSE_ENV_FILES:-}${COOKIE_SECURE:-}" ] && [ "$published" = "127.0.0.1:$port" ]; }; then

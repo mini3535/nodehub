@@ -47,6 +47,9 @@ nodehub_reject_install --ip 127.0.0.1
 nodehub_reject_install --domain https://panel.example.org
 nodehub_reject_install --domain '-panel.example.org'
 nodehub_reject_install --port 65536
+nodehub_reject_install --https-port 8443
+nodehub_reject_install --domain panel.example.org --https-port 0
+nodehub_reject_install --domain panel.example.org --https-port 8969 --port 8969
 nodehub_reject_install --port 0
 nodehub_reject_install --ip 192.0.2.10 --domain panel.example.org
 test ! -e "$bundle/.env"
@@ -90,8 +93,8 @@ docker compose down --volumes
 rm "$bundle/.env"
 
 host=panel.example.org
-nodehub_install --domain "$host" --port 18788
-grep -Fq "https://$host/" "$install_output"
+nodehub_install --domain "$host" --port 18788 --https-port 18443
+grep -Fq "https://$host:18443/" "$install_output"
 grep -qx 'COOKIE_SECURE=true' "$bundle/.env"
 test "$(docker compose port nodehub 8787)" = '127.0.0.1:18788'
 docker compose down --volumes
@@ -184,9 +187,13 @@ case "$*" in
     *github.com/mini3535/nodehub/releases/download/*/compose.ghcr.yaml)
         while [ "$1" != -o ]; do shift; done
         cp "$RELEASE_DIR/compose.ghcr.yaml" "$2" ;;
-    *https://panel.example.org/healthz)
+    *https://panel.example.org:18443/*)
+        shift
+        exec "$REAL_CURL" -q --resolve panel.example.org:18443:127.0.0.1 --cacert "$WIZARD_CA" "$@" ;;
+    *https://panel.example.org/*)
         shift
         exec "$REAL_CURL" -q --connect-to panel.example.org:443:127.0.0.1:18443 --cacert "$WIZARD_CA" "$@" ;;
+    *http://127.0.0.1:*) exec "$REAL_CURL" "$@" ;;
     *) exit 1 ;;
 esac
 CURL
@@ -217,11 +224,19 @@ reject_repeat() {
 }
 reject_repeat
 # Upgrade from another directory, then repeat without overriding the entry point.
-(unset COMPOSE_FILE; cd "$work/repeat"; wizard --upgrade --domain "$host" --port 18788)
-(unset COMPOSE_FILE; wizard)
+(unset COMPOSE_FILE; cd "$work/repeat"; wizard --upgrade --domain "$host" --https-port 18443 --port 18788)
+(unset COMPOSE_FILE; wizard --status) >"$work/status"
+grep -Fq '已通过 HTTPS 验证，在浏览器打开 https://panel.example.org:18443/' "$work/status"
+if (unset COMPOSE_FILE; wizard --upgrade --local --port 18443) >"$work/reject" 2>&1; then exit 1; fi
+grep -Fq '18443 已被占用' "$work/reject"
+(unset COMPOSE_FILE; wizard --upgrade)
 test "$(docker compose port nodehub 8787)" = 127.0.0.1:18788
 grep -qx COOKIE_SECURE=true .env
 test ! -e "$work/repeat/compose.yaml"
+(unset COMPOSE_FILE; wizard --upgrade --ip "$host_ip" --port 18969 --confirm-ip) >"$work/ip"
+grep -Fq "http://$host_ip:18969/" "$work/ip"
+"$REAL_CURL" --noproxy '*' -fsS "http://$host_ip:18969/api/session" | jq -e .initialized >/dev/null
+printf '%s\n' 'Custom HTTPS, occupied port, reconfiguration and IP access with existing data passed.'
 docker compose down
 reject_repeat
 echo 'Online wizard, TLS setup and volume protection passed.'
