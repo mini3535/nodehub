@@ -1,5 +1,5 @@
 // Start a private, empty NodeHub instance. All browser data is temporary.
-import { chromium } from 'playwright'
+import { launchBrowser } from './launch.mjs'
 import { checkEncodedVLESS } from './vless.mjs'
 import { strict as assert } from 'node:assert'
 import { spawn } from 'node:child_process'
@@ -21,7 +21,7 @@ try {
   const origin = message.toString().match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
   assert(origin, 'NodeHub did not start')
   const key = await readFile(join(dir, 'setup.key'), 'utf8')
-  browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || undefined })
+  browser = await launchBrowser()
   const page = await browser.newPage({
     locale: 'zh-CN',
     viewport: { width: 1280, height: 720 },
@@ -67,25 +67,35 @@ try {
       return yaml
     }
   }
+  await page.setViewportSize({ width: 320, height: 640 })
   await page.goto(origin)
+  await byPlaceholder('至少 12 个字符').waitFor()
+  await noOverflow()
   await byPlaceholder('数据目录中的 setup.key').fill(key.trim())
   await byPlaceholder('至少 12 个字符').fill(password)
   await byPlaceholder('再次输入密码').fill(password)
   await choose('开始使用')
+  await page.getByLabel('订阅地址或节点链接').waitFor()
+  assert.equal(new URL(page.url()).hash, '#convert')
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await choose('节点管理')
   await text('添加你的第一个节点')
   await choose('管理员菜单')
   await choose('退出登录')
+  await page.setViewportSize({ width: 390, height: 844 })
   await byPlaceholder('输入密码').fill(password)
+  await noOverflow()
+  await page.setViewportSize({ width: 1280, height: 720 })
   await choose('登录控制台')
   await text('添加你的第一个节点')
   console.log('✓ initialization, logout and login')
-  await choose('新增节点', page.locator('.hero'))
+  await choose('新增节点', page.locator('.node-head'))
   await byPlaceholder('例如 东京 · 主线路').fill('个人节点')
   await modal.locator('select').first().selectOption('socks5')
   await byPlaceholder('域名或 IP').fill('node.example.invalid')
   await submit('创建节点')
   await text('个人节点')
-  await choose('批量导入', page.locator('.hero'))
+  await choose('批量导入', page.locator('.node-head'))
   await modal
     .getByLabel('节点链接或 YAML')
     .fill(
@@ -107,6 +117,9 @@ try {
   await choose('分组', card('Imported'))
   await submit('保存分组')
   await closed()
+  await page.locator('.node-layout.list').waitFor()
+  await choose('卡片视图')
+  await page.locator('.node-layout.grid').waitFor()
   await choose('列表视图')
   await page.locator('.node-layout.list').waitFor()
   await choose('卡片视图')
@@ -154,6 +167,12 @@ try {
   await choose('订阅管理')
   await page.getByLabel('选择 电脑完整配置').check()
   await page.getByLabel('选择 家庭路由').check()
+  await page.getByLabel('搜索订阅').fill('家庭路由')
+  await button('发布选中 (1)').waitFor()
+  assert.equal(await sub('电脑完整配置').count(), 0)
+  await page.getByLabel('搜索订阅').fill('')
+  assert(!(await page.getByLabel('选择 电脑完整配置').isChecked()))
+  await page.getByLabel('选择 电脑完整配置').check()
   await choose('发布选中 (2)')
   await text('变更 1')
   await submit('确认发布 2 份')
@@ -164,7 +183,13 @@ try {
   await choose('设备与访问')
   await choose('撤销', page.locator('.device-row').filter({ hasText: '电脑 A' }))
   await choose('撤销链接')
-  await text('已撤销')
+  await text('已撤销', page.locator('.device-row').filter({ hasText: '电脑 A' }))
+  await page.getByLabel('授权状态').selectOption('revoked')
+  assert.equal(await page.locator('.device-row').count(), 1)
+  await page.getByLabel('搜索设备').fill('路由')
+  await text('没有匹配的设备')
+  await choose('清除筛选')
+  assert.equal(await page.locator('.device-row').count(), 2)
   await check(computer)
   await check(router, 1)
   await choose('订阅管理')
@@ -191,8 +216,16 @@ try {
   const mobile = await link('手机')
   await check(mobile, 1, true)
   await choose('打开菜单')
+  assert(await page.locator('.main').evaluate((el) => el.inert))
+  await page.keyboard.press('Escape')
+  await page.locator('.main:not([inert])').waitFor()
+  await choose('打开菜单')
   await choose('工作台')
   await text('发布概览')
+  await noOverflow()
+  await choose('查看 SOCKS5 节点')
+  await page.locator('.chips button[aria-pressed=true]').filter({ hasText: 'SOCKS5' }).waitFor()
+  await choose('清除筛选')
   await noOverflow()
   await page.setViewportSize({ width: 320, height: 640 })
   await choose('打开菜单')
@@ -218,8 +251,17 @@ try {
   }
   const state = async () => await (await page.request.get(origin + '/api/state')).json()
   const beforeConvert = await state()
+  assert.equal(await button('生成订阅链接', cv).count(), 0)
+  assert.equal(await cv.getByLabel('设备名称').count(), 0)
+  await action('订阅链接')
   assert(await button('生成订阅链接', cv).isDisabled())
+  await action('配置文件')
+  assert.equal(await cv.getByLabel('设备名称').count(), 0)
   await action('试用示例')
+  await text('有效 3', cv)
+  assert.equal(await cv.locator('.notice.warn').count(), 0)
+  const withWarning = (await raw.inputValue()).replace('&type=tcp', '&spx=%2Fdemo&type=tcp')
+  await raw.fill(withWarning)
   await client.selectOption('verge')
   await action('预览配置')
   await text('有效 3', cv)
@@ -301,12 +343,15 @@ try {
     'trojan://test-browser-password@tr.example.invalid:443?type=ws&path=%2Fdemo&sni=tr.example.invalid#Test-Trojan'
   const anytls = 'anytls://placeholder@anytls.example.invalid:443#Test-AnyTLS'
   await raw.fill(trojan + '|' + anytls + '\n' + anytls + '\nvless://bad@broken.example.invalid:443#Bad')
+  await action('订阅链接')
   await action('生成订阅链接')
   await text('有效 2', cv)
   await text('去重 1', cv)
   await text('错误 1', cv)
   assert(await button('生成订阅链接', cv).isDisabled())
+  await action('配置文件')
   assert(await button('下载配置', cv).isDisabled())
+  await action('订阅链接')
   await cv.getByLabel(/跳过 1 条错误/).check()
   await cv.getByLabel('订阅名称').fill('转换测试')
   await cv.getByLabel('设备名称').fill('New Device')
@@ -327,11 +372,16 @@ try {
     anytls.replace('#Test-AnyTLS', '#Alias') + '\n' + 'socks5://another.invalid:1080#Test-Trojan',
   )
   await action('预览配置')
+  await text('有效 2', cv)
+  assert(await button('下载配置', cv).isEnabled())
+  await action('订阅链接')
   await action('自动处理名称并重新预览')
   await text('Test-Trojan (2)', cv)
+  await action('配置文件')
   assert((await preview.innerText()).includes('Test-AnyTLS'))
   await action('清空')
-  await action('试用示例')
+  await raw.fill(withWarning)
+  await action('订阅链接')
   await action('生成订阅链接')
   await page.getByText('请核对转换提示', { exact: true }).waitFor()
   await choose('取消', page.locator('.confirm-box'))
@@ -344,14 +394,31 @@ try {
   await action('预览配置')
   await text('有效 2', cv)
   await action('粘贴链接')
+  const requests = []
+  const observe = (r) => {
+    if (r.url().includes('/api/convert/')) requests.push(new URL(r.url()).pathname)
+  }
+  page.on('request', observe)
+  await raw.fill(trojan)
+  await page.waitForTimeout(480)
+  assert.deepEqual(requests, [], 'panel must not submit while typing')
+  await raw.press('Control+Enter')
+  await text('有效 1', cv)
+  assert.deepEqual(requests, ['/api/convert/preview'])
+  requests.length = 0
   await raw.fill('https://127.0.0.1/private-test-url')
   await button('读取并预览', cv).waitFor()
   assert(await button('下载配置', cv).isDisabled())
+  await page.waitForTimeout(480)
+  assert.deepEqual(requests, [], 'a server read requires explicit consent')
   await action('读取并预览')
   await cv.getByText(/仅支持公网 HTTPS/).waitFor()
   assert(!(await cv.getByRole('alert').innerText()).includes('private-test-url'))
+  assert.deepEqual(requests, ['/api/convert/read'])
+  page.off('request', observe)
   await action('清空')
   const rocketYaml = await checkEncodedVLESS(page, raw)
+  await action('订阅链接')
   assert(await button('生成订阅链接', cv).isEnabled())
   await action('生成订阅链接')
   const rocketURL = await modal.locator('textarea[readonly]').inputValue()
@@ -364,19 +431,42 @@ try {
   await choose('订阅管理')
   await sub('转换测试').waitFor()
   await choose('节点管理')
+  await page.setViewportSize({ width: 360, height: 670 })
+  const tools = button('Test-Trojan 更多操作')
+  await tools.evaluate((el) => el.scrollIntoView({ block: 'end' }))
   await choose('Test-Trojan 更多操作')
+  await noOverflow()
+  const menu = card('Test-Trojan').locator('.menu')
+  assert(
+    await menu.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      return (
+        rect.bottom <= window.innerHeight &&
+        rect.top >= document.querySelector('.topbar').getBoundingClientRect().bottom
+      )
+    }),
+    'node menu must stay inside the available screen',
+  )
+  await button('复制为新节点', card('Test-Trojan')).waitFor()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  assert(await tools.evaluate((el) => document.activeElement === el))
+  await page.setViewportSize({ width: 1280, height: 800 })
   await choose('转换格式', card('Test-Trojan'))
   await text('已选 1 个节点', cv)
+  await text('有效 1', cv)
+  assert((await preview.innerText()).includes('Test-Trojan'))
   await client.selectOption('links')
   assert((await configDownload()).text.includes('test-browser-password'))
   await choose('节点管理')
   await choose('批量管理')
   await page.getByLabel('选择 Test-Trojan').check()
+  assert(await page.locator('.selection input').evaluate((el) => el.indeterminate))
   await page.getByLabel('选择 Test-AnyTLS').check()
   await choose('转换格式')
   await text('已选 2 个节点', cv)
   await choose('节点管理')
-  await choose('批量导入', page.locator('.hero'))
+  await choose('批量导入', page.locator('.node-head'))
   await modal.getByLabel('节点链接或 YAML').fill(anytls)
   await submit('订阅转换')
   await raw.waitFor()
@@ -387,6 +477,11 @@ try {
   await action('预览配置')
   await text('有效 1', cv)
   await noOverflow()
+  await cv.locator('.results').evaluate((el) => {
+    if (document.activeElement !== el) throw new Error('Mobile focus did not move to output')
+  })
+  await action('返回输入')
+  await page.waitForFunction(() => document.activeElement?.classList.contains('source-card'))
   await action('节点库')
   await noOverflow()
   console.log(
@@ -395,7 +490,7 @@ try {
   await page.setViewportSize({ width: 1360, height: 850 })
   await choose('节点管理')
   for (const type of ['trojan', 'vmess', 'anytls']) {
-    await choose('新增节点', page.locator('.hero'))
+    await choose('新增节点', page.locator('.node-head'))
     await byPlaceholder('例如 东京 · 主线路').fill('Form-' + type)
     await modal.locator('select').first().selectOption(type)
     await byPlaceholder('域名或 IP').fill(type + '-form.example.invalid')
@@ -416,6 +511,50 @@ try {
     await closed()
   }
   console.log('✓ VMess, Trojan and AnyTLS manual creation and edit')
+  await page.setViewportSize({ width: 320, height: 640 })
+  await choose('新增节点', page.locator('.node-head'))
+  const longName = '东京 · ' + 'A'.repeat(55)
+  await byPlaceholder('例如 东京 · 主线路').fill(longName)
+  await modal.locator('select').first().selectOption('socks5')
+  await byPlaceholder('域名或 IP').fill('long.example.invalid')
+  await submit('创建节点')
+  await closed()
+  await card(longName).waitFor()
+  await noOverflow()
+  await choose('列表视图')
+  await noOverflow()
+  await choose('批量管理')
+  await page.getByLabel('选择 ' + longName).check()
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await noOverflow()
+  assert(
+    await page.locator('.selection').evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return (
+        r.top >= document.querySelector('.topbar').getBoundingClientRect().bottom &&
+        r.bottom <= window.innerHeight
+      )
+    }),
+    'bulk actions must remain visible when scrolling',
+  )
+  await choose('转换格式')
+  await text('有效 1', cv)
+  await noOverflow()
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Blocked', 'SecurityError')
+      },
+    }),
+  )
+  await page.reload()
+  await raw.waitFor()
+  await choose('打开菜单')
+  await choose('节点管理')
+  await choose('卡片视图')
+  await page.locator('.node-layout.grid').waitFor()
+  await noOverflow()
+  console.log('✓ long labels, sticky selection, menu position and storage restrictions')
   assert.deepEqual(errors, [])
   console.log('✓ sharing, dark mode, mobile navigation and dialogs')
 } finally {

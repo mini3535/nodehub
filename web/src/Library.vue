@@ -29,9 +29,17 @@ import {
   Info,
   Check,
   Link2,
+  Search,
+  ArrowRightLeft,
+  Import,
+  Copy,
 } from '@lucide/vue'
 import {
   data,
+  copy,
+  protocols,
+  browseProtocol,
+  type Kind,
   session,
   page,
   titles,
@@ -64,6 +72,8 @@ const origin = ref(data.value.publicUrl),
   selected = ref<string[]>([]),
   filter = ref(''),
   showAll = ref(false),
+  query = ref(''),
+  status = ref(''),
   backupBusy = ref(false)
 const descriptions = {
   overview: '查看节点、订阅和设备授权的最新情况',
@@ -83,7 +93,7 @@ watch(data, (fresh, old) => {
 const activeCount = computed(() => data.value.devices.filter(isValid).length)
 const metrics = computed(() => [
   {
-    name: '可用配置',
+    name: '已启用节点',
     value: data.value.nodes.filter((n) => !n.disabled).length,
     meta: '共 ' + data.value.nodes.length + ' 个节点',
     icon: Layers,
@@ -111,7 +121,35 @@ const metrics = computed(() => [
     route: 'servers' as const,
   },
 ])
-const deviceRows = computed(() => data.value.devices.filter((d) => !filter.value || d.subId === filter.value))
+const distribution = computed(() => {
+  const counts = new Map<Kind, number>()
+  for (const n of data.value.nodes) counts.set(n.type, (counts.get(n.type) ?? 0) + 1)
+  return [...counts].sort((a, b) => b[1] - a[1])
+})
+const needle = computed(() => query.value.trim().toLowerCase())
+const subs = computed(() =>
+  data.value.subs.filter(
+    (s) =>
+      (!status.value || (status.value === 'live') === Boolean(s.current)) &&
+      [s.name, scopeText(s), formats[s.format].name].join(' ').toLowerCase().includes(needle.value),
+  ),
+)
+const deviceRows = computed(() =>
+  data.value.devices.filter(
+    (d) =>
+      (!filter.value || d.subId === filter.value) &&
+      (!status.value || status.value === (isValid(d) ? 'active' : d.revoked ? 'revoked' : 'expired')) &&
+      d.name.toLowerCase().includes(needle.value),
+  ),
+)
+const hasPublished = computed(() => data.value.subs.some((s) => s.current))
+// A bulk publish must never include subscriptions hidden by a later filter.
+watch(subs, (visible) => {
+  if (selected.value.length) selected.value = selected.value.filter((id) => byId(visible, id))
+})
+function resetFilters() {
+  query.value = status.value = filter.value = ''
+}
 function remove(kind: 'servers' | 'policies' | 'subs', id: string, name: string) {
   const text = {
     servers: '只移除登记和节点关联，保留节点与远端主机。',
@@ -165,16 +203,22 @@ async function downloadBackup() {
 }
 </script>
 <template>
-  <div class="page-head">
+  <div class="page-head library-heading" :class="'heading-' + page">
     <div>
       <h1>{{ titles[page] }}</h1>
       <p class="muted">{{ descriptions[page] }}</p>
     </div>
     <div class="actions wrap">
-      <button v-if="page === 'overview'" class="primary" @click="go('nodes')">
-        管理节点
-        <ChevronRight />
-      </button>
+      <template v-if="page === 'overview'">
+        <button class="secondary" @click="openDialog('import', '批量导入')">
+          <Import />
+          批量导入
+        </button>
+        <button class="primary" @click="go('convert')">
+          <ArrowRightLeft />
+          开始转换
+        </button>
+      </template>
       <button v-if="page === 'servers'" class="primary" @click="openDialog('server', '登记服务器')">
         <Plus />
         登记服务器
@@ -184,10 +228,9 @@ async function downloadBackup() {
         新增策略
       </button>
       <template v-if="page === 'subscriptions'">
-        <button class="secondary" @click="go('convert')">从链接转换</button>
-        <button class="secondary" v-if="selected.length" @click="preview(selected.slice())">
-          <Send />
-          发布选中 ({{ selected.length }})
+        <button class="secondary" @click="go('convert')">
+          <ArrowRightLeft />
+          从链接转换
         </button>
         <button class="primary" @click="editSub()">
           <Plus />
@@ -195,7 +238,7 @@ async function downloadBackup() {
         </button>
       </template>
       <button
-        v-if="page === 'devices'"
+        v-if="page === 'devices' && hasPublished"
         class="primary"
         @click="openDialog('device', '签发设备链接', { id: filter || current })"
       >
@@ -223,20 +266,55 @@ async function downloadBackup() {
       </button>
     </div>
     <div class="overview-grid">
-      <div class="panel">
-        <div class="block-title">
-          <h2>最近操作</h2>
-          <button v-if="data.events.length > 8" class="flat" @click="showAll = !showAll">
-            {{ showAll ? '收起' : '全部记录' }}
-          </button>
+      <div class="stack overview-main">
+        <section class="panel breakdown">
+          <div class="block-title">
+            <h2>节点协议</h2>
+            <button class="flat" @click="go('nodes')">
+              管理节点
+              <ChevronRight />
+            </button>
+          </div>
+          <template v-if="distribution.length">
+            <div class="protocol-bar" aria-hidden="true">
+              <span
+                v-for="[type, count] in distribution"
+                :class="type"
+                :key="type"
+                :style="{ flexGrow: count }"
+              ></span>
+            </div>
+            <div class="breakdown-legend">
+              <button
+                v-for="[type, count] in distribution"
+                :key="type"
+                :class="type"
+                @click="browseProtocol(type)"
+                :aria-label="'查看 ' + protocols[type] + ' 节点'"
+              >
+                <i class="dot"></i>
+                {{ protocols[type] }}
+                <b>{{ count }}</b>
+              </button>
+            </div>
+          </template>
+          <p v-else class="muted">添加或导入节点后，可以在这里按协议查看。</p>
+        </section>
+        <div class="panel">
+          <div class="block-title">
+            <h2>最近操作</h2>
+            <button v-if="data.events.length > 8" class="flat" @click="showAll = !showAll">
+              {{ showAll ? '收起' : '全部记录' }}
+            </button>
+          </div>
+          <div class="event" v-for="(evt, i) in data.events.slice(0, showAll ? 150 : 8)" :key="i">
+            <span class="event-mark"></span>
+            <b>{{ evt.action }}</b>
+            <span>{{ evt.detail }}</span>
+            <small>{{ dateText(evt.time, true) }}</small>
+          </div>
+          <p class="muted" v-if="!data.events.length">操作记录会显示在这里。</p>
         </div>
-        <div class="event" v-for="(evt, i) in data.events.slice(0, showAll ? 150 : 8)" :key="i">
-          <span class="event-mark"></span>
-          <b>{{ evt.action }}</b>
-          <span>{{ evt.detail }}</span>
-          <small>{{ dateText(evt.time, true) }}</small>
-        </div>
-        <p class="muted" v-if="!data.events.length">操作记录会显示在这里。</p>
       </div>
       <div class="panel">
         <div class="block-title">
@@ -250,14 +328,14 @@ async function downloadBackup() {
           class="wide-row"
           v-for="s in data.subs.slice(0, 8)"
           :key="s.id"
-          @click="openDialog('history', '发布记录', { id: s.id })"
+          @click="s.current ? openDialog('history', '发布记录', { id: s.id }) : editSub(s.id)"
         >
           <span class="symbol"><Rss /></span>
           <div>
             <strong>{{ s.name }}</strong>
             <small>
               {{ s.current ? '已发布 v' + s.current : '尚未发布' }} ·
-              {{ s.format === 'full' ? '完整配置' : '仅节点' }}
+              {{ formats[liveFormat(s) || s.format].name }}
             </small>
           </div>
           <ChevronRight class="push" />
@@ -287,7 +365,7 @@ async function downloadBackup() {
         <div class="row">
           <span class="symbol"><Server /></span>
           <div>
-            <h3>{{ s.name }}</h3>
+            <h2>{{ s.name }}</h2>
             <small>{{ s.host }}</small>
           </div>
         </div>
@@ -320,7 +398,7 @@ async function downloadBackup() {
       <article class="tile" v-for="p in data.policies" :key="p.id">
         <div class="row">
           <span class="symbol"><Waypoints /></span>
-          <h3>{{ p.name }}</h3>
+          <h2>{{ p.name }}</h2>
         </div>
         <div class="row wrap">
           <span class="badge">{{ modes[p.mode] }}</span>
@@ -357,7 +435,43 @@ async function downloadBackup() {
   </template>
   <template v-if="page === 'subscriptions'">
     <div v-if="data.subs.length" class="stack sub-list">
-      <article v-for="s in data.subs" :key="s.id" class="panel sub-card">
+      <div class="collection-filters">
+        <div class="input-wrap">
+          <Search />
+          <input
+            type="search"
+            aria-label="搜索订阅"
+            v-model="query"
+            placeholder="搜索订阅名称、节点组或格式"
+          />
+        </div>
+        <select v-model="status" aria-label="发布状态">
+          <option value="">全部状态</option>
+          <option value="live">已发布</option>
+          <option value="draft">未发布</option>
+        </select>
+      </div>
+      <div class="selection" v-if="selected.length">
+        <strong>已选 {{ selected.length }} 份订阅</strong>
+        <div class="actions">
+          <button class="flat" @click="selected = []">取消选择</button>
+          <button class="primary compact" @click="preview(selected.slice())">
+            <Send />
+            发布选中 ({{ selected.length }})
+          </button>
+        </div>
+      </div>
+      <div class="empty" v-if="!subs.length">
+        <Search />
+        <h2>没有匹配的订阅</h2>
+        <button class="secondary" @click="resetFilters">清除筛选</button>
+      </div>
+      <article
+        v-for="s in subs"
+        :key="s.id"
+        class="panel sub-card"
+        :class="{ chosen: selected.includes(s.id) }"
+      >
         <div class="row wrap">
           <input type="checkbox" :aria-label="'选择 ' + s.name" :value="s.id" v-model="selected" />
           <h2>{{ s.name }}</h2>
@@ -433,24 +547,42 @@ async function downloadBackup() {
       <Rss />
       <h2>为设备创建一份订阅</h2>
       <p>选择节点范围和输出格式，发布后即可签发独立链接。</p>
-      <button class="primary" @click="editSub()">新建订阅</button>
+      <button class="secondary" @click="go('convert')">
+        <ArrowRightLeft />
+        粘贴节点生成链接
+      </button>
     </div>
   </template>
   <template v-if="page === 'devices'">
     <div class="notice">
       <ShieldCheck />
-      每台设备建议使用独立链接。链接仅在签发时可见，遗失后可重新签发。持有链接的人都可以下载配置。
+      每台设备使用独立链接。链接仅在签发时显示，遗失后可重发。持有链接的人都能下载配置。
     </div>
-    <section class="panel">
-      <div class="block-title wrap">
+    <div class="collection-filters device-filters" v-if="data.devices.length">
+      <div class="input-wrap">
+        <Search />
+        <input v-model="query" type="search" placeholder="搜索设备名称" aria-label="搜索设备" />
+      </div>
+      <select v-model="filter" aria-label="选择订阅">
+        <option value="">全部订阅</option>
+        <option v-for="s in data.subs.filter((s) => s.current)" :key="s.id" :value="s.id">
+          {{ s.name }}
+        </option>
+      </select>
+      <select v-model="status" aria-label="授权状态">
+        <option value="">全部状态</option>
+        <option value="active">有效</option>
+        <option value="revoked">已撤销</option>
+        <option value="expired">已过期</option>
+      </select>
+    </div>
+    <section class="panel device-panel">
+      <div class="block-title wrap" v-if="data.devices.length">
         <h2>
           设备授权
-          <small>{{ activeCount }} 个生效中</small>
+          <small>共 {{ data.devices.length }} 条，{{ activeCount }} 条有效</small>
         </h2>
-        <select v-model="filter" aria-label="选择订阅">
-          <option value="">全部订阅</option>
-          <option v-for="s in data.subs" :key="s.id" :value="s.id">{{ s.name }}</option>
-        </select>
+        <button class="flat" v-if="query || status || filter" @click="resetFilters">清除筛选</button>
       </div>
       <div class="device-row" v-for="d in deviceRows" :key="d.id">
         <span class="symbol"><Smartphone /></span>
@@ -478,13 +610,27 @@ async function downloadBackup() {
       </div>
       <div class="empty plain" v-if="!deviceRows.length">
         <MonitorSmartphone />
-        <h2>暂无设备授权</h2>
-        <p>先发布订阅，再把链接添加到你的电脑或路由器。</p>
-        <button class="secondary" @click="go('subscriptions')">查看订阅</button>
+        <h2>{{ data.devices.length ? '没有匹配的设备' : '暂无设备授权' }}</h2>
+        <p v-if="data.devices.length">请尝试其他设备名称或筛选条件。</p>
+        <p v-else-if="hasPublished">点击「添加设备」，为电脑、手机或路由器签发独立链接。</p>
+        <template v-else>
+          <p>发布一份订阅后，就可以为设备签发链接。</p>
+          <button class="secondary" @click="go('subscriptions')">查看订阅</button>
+        </template>
       </div>
     </section>
   </template>
   <template v-if="page === 'settings'">
+    <section class="panel access-address">
+      <div>
+        <h2>当前面板网址</h2>
+        <a :href="originFallback()" target="_blank" rel="noopener noreferrer">{{ originFallback() }}</a>
+      </div>
+      <button class="secondary compact" @click="copy(originFallback(), '已复制面板网址')">
+        <Copy />
+        复制网址
+      </button>
+    </section>
     <div class="settings-grid">
       <form class="panel stack" @submit.prevent="save('settings/url', { text: origin }, '订阅地址已更新')">
         <div class="row">
@@ -494,7 +640,7 @@ async function downloadBackup() {
         <label class="field">
           公开根地址
           <input v-model.trim="origin" type="url" :placeholder="'默认 ' + originFallback()" />
-          <small>留空使用当前页面的来源。跨设备访问时填写独立的 HTTPS 根地址。</small>
+          <small>留空沿用上方面板网址。设备使用其他入口时，填写可访问的 HTTPS 根地址，可带端口。</small>
         </label>
         <div>
           <button class="primary compact" :disabled="busy || origin === data.publicUrl">保存地址</button>

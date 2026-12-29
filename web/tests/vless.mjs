@@ -24,6 +24,12 @@ export async function checkEncodedVLESS(page, input) {
   assert.match(await alert.innerText(), /第 2 行.*缺少公钥 pbk/)
   assert(!(await alert.innerText()).includes(authority))
   assert(await action('下载配置').isDisabled())
+  await action('定位输入').click()
+  assert(
+    await input.evaluate(
+      (e) => document.activeElement === e && e.selectionStart === 1 && e.selectionEnd === e.value.length,
+    ),
+  )
   await input.fill(link)
   await action('预览配置').click()
   await converter.getByText('有效 1', { exact: true }).waitFor()
@@ -31,6 +37,12 @@ export async function checkEncodedVLESS(page, input) {
   const preview = await converter.locator('pre').innerText()
   assert(preview.includes('示例 A') && preview.includes('xtls-rprx-vision'))
   for (const secret of [uuid, key, authority, '0123abcdef']) assert(!preview.includes(secret))
+  await action('放大预览').click()
+  const enlarged = converter.getByRole('dialog', { name: '脱敏预览' })
+  await enlarged.waitFor()
+  assert.equal(await enlarged.locator('pre').innerText(), preview)
+  await page.keyboard.press('Escape')
+  await enlarged.waitFor({ state: 'hidden' })
   const [file] = await Promise.all([page.waitForEvent('download'), action('下载配置').click()])
   assert.equal(file.suggestedFilename(), 'nodehub-full.yaml')
   const yaml = await readFile(await file.path(), 'utf8')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfigCode from './ConfigCode.vue'
 import { computed, onMounted, ref } from 'vue'
 import { Info, Send, Link2, Copy, Undo2, ShieldCheck, ArrowRight, AlertTriangle } from '@lucide/vue'
 import {
@@ -147,7 +148,7 @@ function issue() {
             <summary>
               查看脱敏{{ p.format === 'base64' ? '链接（编码前）' : ' ' + formats[p.format].extension }}
             </summary>
-            <pre>{{ p.yaml }}</pre>
+            <ConfigCode :text="p.yaml" />
           </details>
         </div>
       </template>

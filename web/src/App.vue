@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import {
   PanelsTopLeft,
   Server,
@@ -29,12 +29,15 @@ import {
   CloudCheck,
   UserRound,
   Plus,
-  Flower2,
+  CircleHelp,
+  X,
   ArrowRight,
   ArrowRightLeft,
 } from '@lucide/vue'
 import {
   data,
+  preference,
+  remember,
   session,
   loaded,
   boot,
@@ -67,16 +70,16 @@ import DialogHost from './DialogHost.vue'
 import Feedback from './Feedback.vue'
 import { startError } from './ui'
 const items: { id: Page; icon: any; section?: string }[] = [
-  { id: 'overview', icon: PanelsTopLeft, section: '工作空间' },
-  { id: 'servers', icon: Server },
-  { id: 'nodes', icon: Layers },
+  { id: 'overview', icon: PanelsTopLeft, section: '工作区' },
   { id: 'convert', icon: ArrowRightLeft },
-  { id: 'policies', icon: Waypoints },
+  { id: 'nodes', icon: Layers },
   { id: 'subscriptions', icon: Rss },
-  { id: 'devices', icon: ShieldCheck, section: '系统' },
+  { id: 'devices', icon: ShieldCheck },
+  { id: 'policies', icon: Waypoints, section: '配置与系统' },
+  { id: 'servers', icon: Server },
   { id: 'settings', icon: Settings },
 ]
-const folded = ref(localStorage.getItem('nh-folded') === '1'),
+const folded = ref(preference('nh-folded') === '1'),
   menu = ref(''),
   password = ref(''),
   repeat = ref(''),
@@ -84,6 +87,17 @@ const folded = ref(localStorage.getItem('nh-folded') === '1'),
   show = ref(false),
   loginError = ref('')
 const reachable = ref(true)
+const nav = ref<HTMLElement>()
+const navButton = ref<HTMLButtonElement>()
+const compact = window.matchMedia('(max-width: 900px)')
+function closeDrawer() {
+  mobileMenu.value = false
+}
+watch(mobileMenu, async (open) => {
+  await nextTick()
+  if (open) nav.value?.querySelector<HTMLButtonElement>('[aria-current]')?.focus()
+  else if (!dialog.value && compact.matches) navButton.value?.focus({ preventScroll: true })
+})
 let statusTimer = 0
 async function statusCheck() {
   if (!document.hidden && session.value.authenticated) {
@@ -104,7 +118,7 @@ watch(
 )
 function toggleFold() {
   folded.value = !folded.value
-  localStorage.setItem('nh-folded', folded.value ? '1' : '0')
+  remember('nh-folded', folded.value ? '1' : '0')
 }
 function keydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
@@ -116,7 +130,8 @@ function keydown(e: KeyboardEvent) {
     (e.metaKey || e.ctrlKey) &&
     e.key.toLowerCase() === 'k' &&
     !dialog.value &&
-    !promptInfo.value
+    !promptInfo.value &&
+    !document.querySelector('dialog[open]')
   ) {
     e.preventDefault()
     openDialog('search', '搜索功能与节点')
@@ -156,6 +171,7 @@ async function signIn() {
 }
 onMounted(() => {
   readHash()
+  compact.addEventListener('change', closeDrawer)
   boot()
   statusTimer = window.setInterval(statusCheck, 60000)
   document.addEventListener('visibilitychange', statusCheck)
@@ -164,6 +180,7 @@ onMounted(() => {
   document.addEventListener('click', outside)
 })
 onUnmounted(() => {
+  compact.removeEventListener('change', closeDrawer)
   window.clearInterval(statusTimer)
   document.removeEventListener('visibilitychange', statusCheck)
   window.removeEventListener('hashchange', readHash)
@@ -180,18 +197,17 @@ function openSettings() {
 }
 </script>
 <template>
-  <div v-if="!loaded || startError || !session.authenticated || !data.rev" class="gate">
+  <div v-if="!loaded || startError || !session.authenticated || !data.rev" class="gate" role="main">
     <div v-if="!loaded || startError || (session.authenticated && !data.rev)" class="gate-status">
       <img src="/mark.svg" alt="" width="58" />
       <h2>{{ startError || '正在打开 NodeHub' }}</h2>
       <button v-if="startError" class="primary" @click="boot">重新连接</button>
     </div>
     <form v-else class="access-card" @submit.prevent="signIn">
-      <div class="access-garden">
+      <div class="login-brand">
         <div class="brand">
           <img src="/mark.svg" alt="" />
-          Node
-          <span>Hub</span>
+          <span class="brand-text">NodeHub</span>
         </div>
       </div>
       <div class="access-fields stack">
@@ -206,7 +222,7 @@ function openSettings() {
           name="username"
           value="admin"
           autocomplete="username"
-          class="visually-hidden"
+          hidden
           readonly
           aria-label="管理员"
         />
@@ -262,13 +278,13 @@ function openSettings() {
   </div>
   <div v-else class="shell" :class="{ folded, drawer: mobileMenu }">
     <div class="shade" v-if="mobileMenu" @click="mobileMenu = false"></div>
-    <aside class="sidebar">
-      <button class="brand" @click="go('nodes')" aria-label="NodeHub 首页">
+    <aside ref="nav" class="sidebar" id="console-nav" aria-label="控制台导航">
+      <button class="brand" @click="go('convert')" aria-label="NodeHub 首页">
         <img src="/mark.svg" alt="" />
-        <span class="brand-text">
-          Node
-          <span>Hub</span>
-        </span>
+        <span class="brand-text">NodeHub</span>
+      </button>
+      <button v-if="mobileMenu" class="icon mobile-only close-nav" aria-label="关闭菜单" @click="closeDrawer">
+        <X />
       </button>
       <button class="find-button" @click="openDialog('search', '搜索功能与节点')" aria-label="全局搜索">
         <Search />
@@ -292,7 +308,10 @@ function openSettings() {
           >
             <component :is="item.icon" />
             <span>{{ titles[item.id] }}</span>
-            <b v-if="item.id === 'nodes' && data.nodes.length">{{ data.nodes.length }}</b>
+            <b v-if="item.id === 'nodes' && data.nodes.length" aria-hidden="true">{{ data.nodes.length }}</b>
+            <b v-if="item.id === 'subscriptions' && data.subs.length" aria-hidden="true">
+              {{ data.subs.length }}
+            </b>
           </button>
         </template>
       </nav>
@@ -303,8 +322,8 @@ function openSettings() {
             <CloudCheck v-else />
           </span>
           <div>
-            <strong>{{ session.demo ? '演示空间' : '本地工作区' }}</strong>
-            <small>{{ session.demo ? '数据仅在本次运行有效' : '自托管 · v' + session.version }}</small>
+            <strong>{{ session.demo ? '演示空间' : '自托管面板' }}</strong>
+            <small>{{ session.demo ? '数据仅在本次运行有效' : '数据保存在当前服务器' }}</small>
           </div>
         </div>
         <div class="build">
@@ -314,20 +333,48 @@ function openSettings() {
         </div>
       </div>
     </aside>
-    <div class="main">
+    <div class="main" :inert="mobileMenu">
       <header class="topbar">
-        <button class="icon mobile-only" aria-label="打开菜单" @click="mobileMenu = true"><Menu /></button>
-        <button class="icon desktop-only" aria-label="折叠侧边栏" @click="toggleFold">
+        <button
+          ref="navButton"
+          class="icon mobile-only"
+          aria-label="打开菜单"
+          aria-controls="console-nav"
+          :aria-expanded="mobileMenu"
+          @click="mobileMenu = true"
+        >
+          <Menu />
+        </button>
+        <button
+          class="icon desktop-only"
+          :aria-label="folded ? '展开侧边栏' : '折叠侧边栏'"
+          :aria-expanded="!folded"
+          aria-controls="console-nav"
+          @click="toggleFold"
+        >
           <PanelLeftClose v-if="!folded" />
           <PanelLeftOpen v-else />
         </button>
-        <div class="crumb">
+        <div class="mobile-brand mobile-only">
+          <img src="/mark.svg" alt="" />
+          NodeHub
+        </div>
+        <div class="crumb desktop-only">
           <span>控制台</span>
           <ChevronRight />
           <strong>{{ titles[page] }}</strong>
         </div>
         <div class="right-tools">
-          <div class="has-menu" v-if="data.subs.length">
+          <button
+            v-if="page === 'convert'"
+            class="flat guide-action"
+            @click="openDialog('help', '使用帮助')"
+            aria-label="使用帮助"
+          >
+            <CircleHelp />
+            <span>使用帮助</span>
+          </button>
+          <div class="has-menu" v-else-if="data.subs.length">
             <button class="current" :aria-expanded="menu === 'sub'" @click="toggle('sub')">
               <Rss />
               <span>{{ currentSub?.name || '切换订阅' }}</span>
@@ -377,7 +424,12 @@ function openSettings() {
           </button>
           <span class="divider"></span>
           <div class="has-menu">
-            <button class="account" aria-label="管理员菜单" @click="toggle('account')">
+            <button
+              class="account"
+              :aria-expanded="menu === 'account'"
+              aria-label="管理员菜单"
+              @click="toggle('account')"
+            >
               <span class="avatar"><UserRound /></span>
               <span>管理员</span>
               <ChevronDown />
@@ -387,8 +439,8 @@ function openSettings() {
                 <Settings />
                 系统设置
               </button>
-              <button @click="openDialog('help', '使用帮助')">
-                <Flower2 />
+              <button v-if="page !== 'convert'" @click="openDialog('help', '使用帮助')">
+                <CircleHelp />
                 使用帮助
               </button>
               <button v-if="!session.demo" @click="logout">

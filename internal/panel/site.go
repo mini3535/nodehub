@@ -134,7 +134,7 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasPrefix(path, "/api/") {
-		if r.Method == "POST" || strings.Contains(path, "..") || path != "/" && (!strings.HasPrefix(path, "/assets/") || strings.HasSuffix(path, "/")) && path != "/mark.svg" && path != "/garden.svg" && path != "/dependencies.txt" {
+		if r.Method == "POST" || strings.Contains(path, "..") || path != "/" && (!strings.HasPrefix(path, "/assets/") || strings.HasSuffix(path, "/")) && path != "/mark.svg" && path != "/dependencies.txt" {
 			http.NotFound(w, r)
 			return
 		}

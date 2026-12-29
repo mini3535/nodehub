@@ -5,7 +5,6 @@ import {
   Import,
   ArrowRightLeft,
   Search,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   SlidersHorizontal,
@@ -25,20 +24,21 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
-  Tag,
   X,
   FolderPlus,
   FolderMinus,
   Files,
-  PanelTop,
   GripVertical,
   SquareCheckBig,
 } from '@lucide/vue'
 import Place from './Place.vue'
 import {
   data,
+  preference,
+  remember,
   current,
   currentSub,
+  nextNodeFilter,
   byId,
   protocols,
   sources,
@@ -61,13 +61,16 @@ const query = ref(''),
   tag = ref(''),
   group = ref(''),
   scope = ref(''),
-  kind = ref<Kind | ''>(''),
+  kind = ref<Kind | ''>(nextNodeFilter.value),
   tab = ref('nodes'),
   server = ref(''),
   status = ref('')
+nextNodeFilter.value = ''
 const filters = ref(false),
   menu = ref(''),
-  view = ref(localStorage.getItem('nh-view') === 'list' ? 'list' : 'grid'),
+  menuAbove = ref(false),
+  menuHeight = ref(400),
+  view = ref(preference('nh-view') === 'grid' ? 'grid' : 'list'),
   sort = ref('custom')
 const selectMode = ref(false),
   checked = ref<string[]>([]),
@@ -76,7 +79,14 @@ const selectMode = ref(false),
   dragFrom = ref('')
 const groups = computed(() => data.value.groups)
 const tags = computed(() => Array.from(new Set(data.value.nodes.flatMap((n) => n.tags))))
-const extra = computed(() => [server.value, status.value, group.value, scope.value].filter(Boolean).length)
+const extra = computed(
+  () =>
+    [server.value, status.value, group.value, scope.value, source.value, tag.value].filter(Boolean).length,
+)
+const enabledCount = computed(() => data.value.nodes.filter((n) => !n.disabled).length)
+const kinds = computed(() =>
+  (Object.keys(protocols) as Kind[]).filter((k) => counts.value[k] || k === kind.value),
+)
 const pool = computed(() =>
   data.value.nodes.filter((n) => {
     if (scope.value === 'sub' && currentSub.value && !within(currentSub.value, n)) return false
@@ -115,21 +125,45 @@ const chosen = computed(() => new Set(checked.value))
 const allSelected = computed(
   () => filtered.value.length > 0 && filtered.value.every((n) => chosen.value.has(n.id)),
 )
-const changed = computed(() => Boolean(kind.value || source.value || query.value || tag.value || extra.value))
+const changed = computed(() => Boolean(kind.value || query.value || extra.value))
 const ordered = computed(() => sort.value === 'custom' && !changed.value)
+function toggleMenu(event: MouseEvent, id: string) {
+  if (menu.value === id) {
+    menu.value = ''
+    return
+  }
+  const anchor = event.currentTarget as HTMLButtonElement
+  const bounds = anchor.getBoundingClientRect()
+  const header = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
+  const above = bounds.top - header - 16
+  const below = window.innerHeight - bounds.bottom - 16
+  menuAbove.value = below < 350 && above > below
+  menuHeight.value = Math.max(90, Math.floor(menuAbove.value ? above : below))
+  menu.value = id
+}
+function closeMenu() {
+  menu.value = ''
+}
 function outside(e: Event) {
   if (!(e.target as Element).closest('.node-menu')) menu.value = ''
 }
 function escape(e: KeyboardEvent) {
-  if (e.key === 'Escape') menu.value = ''
+  if (e.key === 'Escape' && menu.value) {
+    document
+      .querySelector<HTMLButtonElement>('.node-menu .dots[aria-expanded=true]')
+      ?.focus({ preventScroll: true })
+    closeMenu()
+  }
 }
 onMounted(() => {
   document.addEventListener('click', outside)
   document.addEventListener('keydown', escape)
+  window.addEventListener('resize', closeMenu)
 })
 onUnmounted(() => {
   document.removeEventListener('click', outside)
   document.removeEventListener('keydown', escape)
+  window.removeEventListener('resize', closeMenu)
 })
 watch([source, tag, group, scope, kind, tab, query, server, status, sort, perPage, current], () => {
   part.value = 1
@@ -175,7 +209,7 @@ function toggleNode(id: string) {
 }
 function changeView(v: string) {
   view.value = v
-  localStorage.setItem('nh-view', v)
+  remember('nh-view', v)
 }
 function advance(step: number) {
   part.value += step
@@ -258,6 +292,14 @@ function openGroups() {
   tab.value = 'groups'
   endSelect()
 }
+function convertSelection() {
+  const active = new Set(data.value.nodes.filter((n) => !n.disabled).map((n) => n.id))
+  if (!checked.value.some((id) => active.has(id))) {
+    notify('请至少选择一个已启用的节点', true)
+    return
+  }
+  startConversion(checked.value)
+}
 function subscribeNode(id: string) {
   menu.value = ''
   editSub('', [id])
@@ -272,37 +314,45 @@ function beginDrag(id: string, event: DragEvent) {
 }
 </script>
 <template>
-  <section class="hero">
-    <div class="hero-copy">
+  <section class="page-head node-head">
+    <div>
       <h1>节点管理</h1>
-      <p>管理你的代理节点、分组与订阅分配</p>
-      <div class="actions">
-        <button class="primary" @click="editNode()">
-          <Plus />
-          新增节点
-        </button>
-        <button class="secondary" @click="openDialog('import', '批量导入')">
-          <Import />
-          批量导入
-        </button>
-      </div>
+      <p class="muted" v-if="data.nodes.length">
+        共 {{ data.nodes.length }} 个节点，已启用 {{ enabledCount }} 个，已停用
+        {{ data.nodes.length - enabledCount }} 个
+      </p>
+      <p class="muted" v-else>保存常用节点，按用途分组后转换或发布订阅。</p>
     </div>
+    <div class="actions" v-if="tab === 'nodes'">
+      <button class="secondary" @click="openDialog('import', '批量导入')">
+        <Import />
+        批量导入
+      </button>
+      <button class="primary" @click="editNode()">
+        <Plus />
+        新增节点
+      </button>
+    </div>
+    <button v-else class="primary" @click="openDialog('group', '新建节点组')">
+      <FolderPlus />
+      新建分组
+    </button>
   </section>
   <section id="library-top" class="lib-controls">
     <div class="tabs-line">
       <div class="tabs">
-        <button :class="{ active: tab === 'nodes' }" @click="tab = 'nodes'">
+        <button :aria-pressed="tab === 'nodes'" @click="tab = 'nodes'">
           <Layers />
           我的节点
           <span>{{ data.nodes.length }}</span>
         </button>
-        <button :class="{ active: tab === 'groups' }" @click="openGroups()">
+        <button :aria-pressed="tab === 'groups'" @click="openGroups()">
           <FolderOpen />
           节点组
           <span>{{ groups.length }}</span>
         </button>
       </div>
-      <div class="actions small-actions" v-if="tab === 'nodes'">
+      <div class="actions small-actions" v-if="tab === 'nodes' && data.nodes.length">
         <button class="flat" @click="openDialog('health', '节点体检')" title="节点体检" aria-label="节点体检">
           <Activity />
           <span>节点体检</span>
@@ -337,12 +387,8 @@ function beginDrag(id: string, event: DragEvent) {
           </button>
         </div>
       </div>
-      <button v-else class="secondary compact" @click="openDialog('group', '新建节点组')">
-        <FolderPlus />
-        新建分组
-      </button>
     </div>
-    <template v-if="tab === 'nodes'">
+    <template v-if="tab === 'nodes' && data.nodes.length">
       <div class="filters">
         <div class="input-wrap">
           <Search />
@@ -354,21 +400,14 @@ function beginDrag(id: string, event: DragEvent) {
             placeholder="搜索节点名称、地址、协议或标签"
           />
         </div>
-        <label class="select-wrap">
-          <PanelTop />
-          <select v-model="source" aria-label="节点来源">
-            <option value="">全部来源</option>
-            <option v-for="(label, value) in sources" :key="value" :value="value">{{ label }}</option>
+        <label class="sort">
+          <ArrowUpDown />
+          <select v-model="sort" aria-label="节点排序">
+            <option value="custom">自定义排序</option>
+            <option value="name">名称排序</option>
+            <option value="type">协议排序</option>
+            <option value="reverse">逆序排列</option>
           </select>
-          <ChevronDown />
-        </label>
-        <label class="select-wrap">
-          <Tag />
-          <select v-model="tag" aria-label="标签筛选">
-            <option value="">全部标签</option>
-            <option v-for="label in tags" :key="label">{{ label }}</option>
-          </select>
-          <ChevronDown />
         </label>
         <button
           class="secondary filter-btn"
@@ -382,6 +421,14 @@ function beginDrag(id: string, event: DragEvent) {
         </button>
       </div>
       <div class="filters advanced" v-if="filters">
+        <select v-model="source" aria-label="节点来源">
+          <option value="">全部来源</option>
+          <option v-for="(label, value) in sources" :key="value" :value="value">{{ label }}</option>
+        </select>
+        <select v-model="tag" aria-label="标签筛选">
+          <option value="">全部标签</option>
+          <option v-for="label in tags" :key="label">{{ label }}</option>
+        </select>
         <select v-model="group" aria-label="节点组筛选">
           <option value="">全部节点组</option>
           <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
@@ -403,18 +450,18 @@ function beginDrag(id: string, event: DragEvent) {
       </div>
       <div class="chip-line">
         <div class="chips">
-          <button :class="{ active: !kind }" @click="kind = ''">
+          <button :aria-pressed="!kind" @click="kind = ''">
             全部
             <small>{{ pool.length }}</small>
           </button>
           <button
-            v-for="(label, key) in protocols"
+            v-for="key in kinds"
             :key="key"
-            :class="{ active: kind === key }"
+            :aria-pressed="kind === key"
             @click="kind = kind === key ? '' : key"
           >
             <i :class="['dot', key]"></i>
-            {{ label }}
+            {{ protocols[key] }}
             <small>{{ counts[key] || 0 }}</small>
           </button>
           <button v-if="changed" class="reset" @click="reset">
@@ -422,51 +469,58 @@ function beginDrag(id: string, event: DragEvent) {
             清除筛选
           </button>
         </div>
-        <label class="sort">
-          <ArrowUpDown />
-          <select v-model="sort" aria-label="节点排序">
-            <option value="custom">自定义排序</option>
-            <option value="name">名称排序</option>
-            <option value="type">协议排序</option>
-            <option value="reverse">逆序排列</option>
-          </select>
-        </label>
-      </div>
-      <div class="selection" v-if="selectMode">
-        <label class="check">
-          <input type="checkbox" :checked="allSelected" @change="chooseAll" />
-          全选筛选结果 · 已选 {{ checked.length }} / {{ filtered.length }}
-        </label>
-        <div class="actions wrap" v-if="checked.length">
-          <button class="flat" @click="openBatch('tags')">加标签</button>
-          <button class="flat" @click="openBatch('group')">加入组</button>
-          <button class="flat" @click="editSub('', checked.slice())">建订阅</button>
-          <button class="flat" @click="startConversion(checked)">转换格式</button>
-          <button
-            v-if="currentSub && scope === 'sub'"
-            class="flat"
-            @click="confirmNodes(checked.slice(), 'exclude', endSelect)"
-          >
-            移出订阅
-          </button>
-          <button
-            v-if="currentSub && scope === 'out'"
-            class="flat"
-            @click="
-              save('nodes/batch', { ids: checked, id: current, mode: 'include' }, '已恢复订阅范围', endSelect)
-            "
-          >
-            恢复订阅范围
-          </button>
-          <button class="flat" @click="confirmNodes(checked.slice(), 'enable', endSelect)">启用</button>
-          <button class="flat" @click="confirmNodes(checked.slice(), 'disable', endSelect)">停用</button>
-          <button class="flat red" @click="confirmNodes(checked.slice(), 'delete', endSelect)">删除</button>
-        </div>
       </div>
     </template>
   </section>
   <template v-if="tab === 'nodes'">
+    <div class="selection" v-if="selectMode">
+      <label class="check">
+        <input
+          type="checkbox"
+          :checked="allSelected"
+          :indeterminate="checked.length > 0 && !allSelected"
+          :disabled="!filtered.length"
+          @change="chooseAll"
+        />
+        全选筛选结果 · 已选 {{ checked.length }} / {{ filtered.length }}
+      </label>
+      <div class="actions wrap" v-if="checked.length">
+        <button class="primary compact" @click="convertSelection">
+          <ArrowRightLeft />
+          转换格式
+        </button>
+        <button class="flat" @click="openBatch('tags')">加标签</button>
+        <button class="flat" @click="openBatch('group')">加入组</button>
+        <button class="flat" @click="editSub('', checked.slice())">建订阅</button>
+        <button
+          v-if="currentSub && scope === 'sub'"
+          class="flat"
+          @click="confirmNodes(checked.slice(), 'exclude', endSelect)"
+        >
+          移出订阅
+        </button>
+        <button
+          v-if="currentSub && scope === 'out'"
+          class="flat"
+          @click="
+            save('nodes/batch', { ids: checked, id: current, mode: 'include' }, '已恢复订阅范围', endSelect)
+          "
+        >
+          恢复订阅范围
+        </button>
+        <button class="flat" @click="confirmNodes(checked.slice(), 'enable', endSelect)">启用</button>
+        <button class="flat" @click="confirmNodes(checked.slice(), 'disable', endSelect)">停用</button>
+        <button class="flat red" @click="confirmNodes(checked.slice(), 'delete', endSelect)">删除</button>
+      </div>
+    </div>
     <div v-if="visible.length" :class="['node-layout', view, { selecting: selectMode }]">
+      <div class="list-head" v-if="view === 'list'" aria-hidden="true">
+        <span>节点名称 / 地址</span>
+        <span>协议与标签</span>
+        <span>节点组</span>
+        <span>状态</span>
+        <span>{{ selectMode ? '已选 ' + checked.length : '操作' }}</span>
+      </div>
       <article
         v-for="(n, i) in visible"
         :key="n.id"
@@ -492,7 +546,7 @@ function beginDrag(id: string, event: DragEvent) {
           />
           <Place v-else :node="n" />
           <div class="node-title">
-            <h3 :title="n.name">{{ n.name.replace(/^\p{Regional_Indicator}{2}\s*/u, '') || n.name }}</h3>
+            <h2 :title="n.name">{{ n.name.replace(/^\p{Regional_Indicator}{2}\s*/u, '') || n.name }}</h2>
             <button
               class="address"
               :title="'复制 ' + endpoint(n)"
@@ -508,19 +562,20 @@ function beginDrag(id: string, event: DragEvent) {
             class="icon dots"
             :aria-label="n.name + ' 更多操作'"
             :aria-expanded="menu === n.id"
-            @click="menu = menu === n.id ? '' : n.id"
+            @click="toggleMenu($event, n.id)"
           >
             <Ellipsis />
           </button>
-          <div v-if="menu === n.id" class="menu">
+          <div
+            v-if="menu === n.id"
+            class="menu"
+            :class="{ above: menuAbove }"
+            :style="{ maxHeight: menuHeight + 'px' }"
+          >
             <div class="menu-label">{{ sources[n.source] }} · #{{ (part - 1) * perPage + i + 1 }}</div>
             <button @click="copyNode(n)">
               <Files />
               复制为新节点
-            </button>
-            <button v-if="!n.disabled" @click="startConversion([n.id])">
-              <ArrowRightLeft />
-              转换格式
             </button>
             <button @click="openActions(n, 'power')">
               <Power />
@@ -563,16 +618,34 @@ function beginDrag(id: string, event: DragEvent) {
             {{ n.tags[0] }}
             <template v-if="n.tags.length > 1">+{{ n.tags.length - 1 }}</template>
           </span>
-          <span v-if="n.disabled" class="subtag red">已停用</span>
         </div>
+        <button
+          class="node-group"
+          aria-label="分组"
+          :title="groupLabels(n) || '未分组'"
+          @click.stop="selectMode ? toggleNode(n.id) : openActions(n, 'group')"
+        >
+          <FolderTree />
+          <span>{{ groupLabels(n) || '未分组' }}</span>
+        </button>
+        <span class="node-state" :class="{ enabled: !n.disabled }">
+          <i class="dot" />
+          {{ n.disabled ? '已停用' : '已启用' }}
+        </span>
         <div class="node-foot" v-if="!selectMode">
           <button @click.stop="openActions(n, 'edit')">
             <SquarePen />
             编辑
           </button>
-          <button :title="groupLabels(n) || '未分组'" @click.stop="openActions(n, 'group')">
-            <FolderTree />
-            分组
+          <button
+            class="to-convert"
+            :disabled="n.disabled"
+            @click.stop="startConversion([n.id])"
+            title="转换格式"
+            aria-label="转换格式"
+          >
+            <ArrowRightLeft />
+            转换
           </button>
           <button :disabled="n.disabled" @click.stop="openActions(n, 'share')">
             <Share2 />
@@ -589,7 +662,7 @@ function beginDrag(id: string, event: DragEvent) {
             <GripVertical />
           </span>
         </div>
-        <div v-else class="node-foot selected-info">{{ groupLabels(n) || '未加入分组' }}</div>
+        <div v-else class="node-foot selected-info">{{ chosen.has(n.id) ? '已选中' : '点击选择' }}</div>
       </article>
     </div>
     <div v-else class="empty">
@@ -603,9 +676,9 @@ function beginDrag(id: string, event: DragEvent) {
         }}
       </p>
       <button v-if="data.nodes.length" class="secondary" @click="reset">清除筛选</button>
-      <button class="primary" v-else @click="editNode()">
-        <Plus />
-        新增节点
+      <button class="secondary" v-else @click="startConversion()">
+        <ArrowRightLeft />
+        只需转换格式
       </button>
     </div>
     <div v-if="visible.length" class="pagination">
@@ -632,7 +705,7 @@ function beginDrag(id: string, event: DragEvent) {
       <article class="tile" v-for="g in groups" :key="g.id">
         <div class="row">
           <span class="symbol"><FolderTree /></span>
-          <h3>{{ g.name }}</h3>
+          <h2>{{ g.name }}</h2>
         </div>
         <p>
           {{ data.nodes.filter((n) => n.groups.includes(g.id)).length }} 个节点 ·
@@ -641,7 +714,9 @@ function beginDrag(id: string, event: DragEvent) {
         <div class="actions">
           <button class="secondary compact" @click="showGroup(g.id)">查看节点</button>
           <button class="flat" @click="openDialog('group', '编辑节点组', { id: g.id })">编辑</button>
-          <button class="icon red push" @click="removeGroup(g.id)" title="删除分组"><Trash2 /></button>
+          <button class="icon red push" @click="removeGroup(g.id)" aria-label="删除分组" title="删除分组">
+            <Trash2 />
+          </button>
         </div>
       </article>
     </div>
@@ -649,7 +724,6 @@ function beginDrag(id: string, event: DragEvent) {
       <FolderOpen />
       <h2>还没有节点组</h2>
       <p>按设备或用途整理节点，订阅可直接选择分组。</p>
-      <button class="primary" @click="openDialog('group', '新建节点组')">创建节点组</button>
     </div>
   </template>
 </template>

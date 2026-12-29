@@ -21,7 +21,7 @@ go build -trimpath -o bin/nodehub .
 (cd web && CHROME_CHANNEL=chrome npm run test:browser)
 ```
 
-也可在 `web` 中运行 `npx playwright install chromium` 并使用 `npm run test:browser`。若使用非默认二进制，设置绝对路径 `NODEHUB_BIN`。
+也可在 `web` 中运行 `npx playwright install chromium` 并使用 `npm run test:browser`。运行两套浏览器测试时，可先在该目录执行 `npx playwright install webkit`，再使用 `NODEHUB_BROWSER=webkit npm run test:browser` 和 `NODEHUB_BROWSER=webkit npm run test:pages`。若使用非默认二进制，设置绝对路径 `NODEHUB_BIN`。
 
 通过 `MIHOMO_BIN` 显式指定独立安装的可执行文件后，可以进行真实内核配置检查和本地 Provider 加载测试。该测试使用临时工作目录、Unix socket 和回环地址，不要求客户端的常驻控制端口。设置 `SINGBOX_BIN` 可检查生成的完整 sing-box 配置。HTTPS 测试使用隔离的本地 TLS 服务与虚构响应。
 

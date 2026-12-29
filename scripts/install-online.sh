@@ -2,12 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.6
+version=0.1.7
 # The ZIP build changes only the image source. Both editions use this menu.
 offline=false
 bundle=
-compose_sha256=e1959c0415599ca0dc2e5cd760aa4092c74bb009f07b716991c4ba1d639aafeb
-offline_sha256=abf5a7518c8449bed562b000f70f6b30d371c0d1bdfdaafdffb9e3a9ab1918e7
+compose_sha256=176c2e281a9db5fbf042921b1f79311030bf4326c9cbd15be01754c8397f599c
+offline_sha256=4622f7cecf1b0ca48779954a14b4de5dce54a0ed2659b22aa7fa8373a9437d5c
 project=nodehub
 mode=
 host=
@@ -158,6 +158,8 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        e1959c0415599ca0dc2e5cd760aa4092c74bb009f07b716991c4ba1d639aafeb|\
+        abf5a7518c8449bed562b000f70f6b30d371c0d1bdfdaafdffb9e3a9ab1918e7|\
         929d0a177204b9afd02f342210175f921918a00cac76a34c77f90cc36a56fcfd|\
         5b076f405612ba8f36d389fa74783e00d21ba29bf9226e823ed585fec07ce8de|\
         67584fead27ca26333406f58190e31604ad1933e9481a39b8f6ac60379ef0de5|\
@@ -190,7 +192,7 @@ inspect_project() {
     if [ -n "$containers" ]; then
         case "$containers" in *[!0-9a-f]*) fail '已有多个项目容器，未修改。' ;; esac
         info=$(nodehub_docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{range .Mounts}}{{.Name}}:{{.Destination}}{{end}}' "$containers")
-        printf '%s\n' "$info" | grep -Eq '^nodehub (ghcr\.io/mini3535/)?nodehub:(0\.1\.[1-6]|latest) nodehub_nodehub-data:/data$' ||
+        printf '%s\n' "$info" | grep -Eq '^nodehub (ghcr\.io/mini3535/)?nodehub:(0\.1\.[1-7]|latest) nodehub_nodehub-data:/data$' ||
             fail '已有容器的服务、镜像或挂载不匹配，未修改。'
     fi
     identity="$containers|$named|$networks"
@@ -524,10 +526,12 @@ retire_installer() {
     [ -f "$old" ] && [ ! -L "$old" ] && [ -f "$launcher" ] || return 0
     digest=$(sha256sum "$old") || return 1
     case "$old:${digest%% *}" in
+        install-online.sh:079e893e99cedc4bb464e682ea6e4038ad273cae0ef11b00c1be1e2dd4298359|\
         install-online.sh:cd42db767f7b54eddc9c2ca26cd31cf73396f5847e10ece6e3a03a808994b472|\
         install-online.sh:f627bc1250ea4587398c46aed372738400a9003bca85a8cf136c7c697102ce3e|\
         install-online.sh:e8946227dc52a27ea03f4578e6c708107dac7356df59b9a01d6f757726f875b8|\
         install-online.sh:9c58b7709fd04a4b637fa5c567f426eee28eab8b895ac37b6c822edb60fe83ba|\
+        install.sh:7ca61f7a5c7504a574290ade66fe8783ff08ad8bc8e657616ce572605134f604|\
         install.sh:12d39829920da257d1500fc493a5e51f9635c030fa2bddab4a9fc19297ed1be0|\
         install.sh:8fd80a8cb6abab8b400c65859cf30068c856149abe42c75d4dcd2fa9ba6aee1d|\
         install.sh:9fd21d3bb604441ff43ac98ca00b4babdbfb8d105dc2d89c6bdf0694d47ce0eb|\

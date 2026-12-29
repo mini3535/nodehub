@@ -7,7 +7,7 @@ test "${GITHUB_ACTIONS:-}" = true || { echo 'Run only on a disposable GitHub-hos
 work=$(mktemp -d)
 image="nodehub:$version"
 registry="ghcr.io/mini3535/nodehub:$version"
-old_registry=ghcr.io/mini3535/nodehub:0.1.5
+old_registry=ghcr.io/mini3535/nodehub:0.1.6
 unset COMPOSE_PROJECT_NAME COMPOSE_FILE
 bundle="$work/nodehub-v$version-docker"
 offline_dir="$work/offline-project"
@@ -106,7 +106,7 @@ manifest=$COMPOSE_FILE
 export COMPOSE_PROJECT_NAME="nodehub-test-$$"
 test "$(docker compose config --images)" = "$registry"
 cp "$COMPOSE_FILE" "$work/new-compose.yaml"
-nodehub_http --location https://github.com/mini3535/nodehub/releases/download/v0.1.5/compose.ghcr.yaml -o "$COMPOSE_FILE"
+nodehub_http --location https://github.com/mini3535/nodehub/releases/download/v0.1.6/compose.ghcr.yaml -o "$COMPOSE_FILE"
 test "$(docker compose config --images)" = "$old_registry"
 docker compose pull
 docker compose up -d --wait --wait-timeout 60
@@ -115,7 +115,7 @@ jar="$work/cookies"
 password=$(openssl rand -hex 24)
 key=$(docker compose exec -T nodehub /nodehub -show-setup-key)
 test "${#key}" -eq 43
-nodehub_http "$origin/api/session" | jq -e '.version=="0.1.5" and .requiresKey' >/dev/null
+nodehub_http "$origin/api/session" | jq -e '.version=="0.1.6" and .requiresKey' >/dev/null
 printf '{"key":"%s","password":"%s"}' "$key" "$password" |
     nodehub_http -c "$jar" -H 'Content-Type: application/json' -H 'X-NodeHub: 1' \
         -H "Origin: $origin" --data-binary @- "$origin/api/setup" | jq -e .ok >/dev/null
@@ -166,7 +166,7 @@ nodehub_https -b "$jar" "$origin/api/session" | jq -e .authenticated >/dev/null
 nodehub_https -b "$jar" "$origin/api/state" | jq -e '.nodes | any(.name=="Upgrade-test")' >/dev/null
 printf 'url = "%s%s"\n' "$origin" "$(cat "$work/subpath")" |
     nodehub_https --config - | cmp "$work/pre-upgrade.yaml" -
-printf '%s\n' 'HTTPS login with Secure Cookie and preserved v0.1.5 nodes and subscription passed.'
+printf '%s\n' 'HTTPS login with Secure Cookie and preserved v0.1.6 nodes and subscription passed.'
 
 # Exercise a fictional encoded VLESS link over the upgraded HTTPS panel.
 rev=$(nodehub_https -b "$jar" "$origin/api/state" | jq -er .rev)

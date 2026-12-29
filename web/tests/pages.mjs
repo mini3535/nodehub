@@ -1,6 +1,6 @@
 // Verify the static site at a repository subpath. The test uses fictional
 // configuration and goes offline before any node input or file operation.
-import { chromium } from 'playwright'
+import { launchBrowser } from './launch.mjs'
 import { checkEncodedVLESS } from './vless.mjs'
 import { strict as assert } from 'node:assert'
 import { createServer } from 'node:http'
@@ -35,7 +35,7 @@ try {
     await once(server, 'listening')
     url = 'http://127.0.0.1:' + server.address().port + '/nodehub/'
   }
-  browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || undefined })
+  browser = await launchBrowser()
   const context = await browser.newContext({
     locale: 'zh-CN',
     viewport: { width: 1280, height: 860 },
@@ -60,8 +60,20 @@ try {
   const click = (name) => button(name).click()
   const text = (value) => page.getByText(value, { exact: true }).first().waitFor()
   const screenshot = async (name) => {
-    if (process.env.NODEHUB_SHOTS)
-      await page.screenshot({ path: join(process.env.NODEHUB_SHOTS, name + '.png'), fullPage: true })
+    if (process.env.NODEHUB_SHOTS) {
+      await page.mouse.move(0, 0)
+      await page.locator('.toast').waitFor({ state: 'hidden' })
+      await page.evaluate(() => {
+        document.activeElement?.blur()
+        window.scrollTo(0, 0)
+      })
+      await page.waitForTimeout(200)
+      await page.screenshot({
+        path: join(process.env.NODEHUB_SHOTS, name + '.png'),
+        fullPage: true,
+        animations: 'disabled',
+      })
+    }
   }
   async function checkWidth(width) {
     await page.setViewportSize({ width, height: 860 })
@@ -88,13 +100,30 @@ try {
   assert(requests.some(([, path]) => path.endsWith('.gz')))
   console.log('✓ Converter loaded at a project subpath with ' + requests.length + ' same-origin GET requests')
   requests.length = 0
-  await context.setOffline(true)
+  // Playwright WebKit's offline switch also breaks File.text() on local files.
+  // Reject all HTTP(S) requests in that engine, retaining the zero-request assertion.
+  if (browser.browserType().name() === 'webkit')
+    await context.route(/^https?:/, (route) => route.abort('internetdisconnected'))
+  else await context.setOffline(true)
+  // Auto-preview is local. Changing target or source invalidates the old result.
+  await input.fill('socks5://local.example.invalid:8080#First')
+  await text('有效 1')
+  await page.locator('pre').filter({ hasText: 'First' }).waitFor()
+  await input.fill('socks5://local.example.invalid:1080#Second')
+  await client.selectOption('singbox')
+  await page.locator('pre').filter({ hasText: 'Second' }).waitFor()
+  assert(!(await page.locator('pre').innerText()).includes('First'))
+  assert((await page.locator('pre').innerText()).includes('outbounds'))
+  await click('清空')
+  assert.equal(await page.locator('pre').count(), 0)
   await checkEncodedVLESS(page, input)
+  await page.waitForTimeout(200)
   await screenshot('encoded-vless')
   await click('清空')
   console.log('✓ Encoded VLESS preview, validation and OpenClash YAML download offline')
   await click('试用示例')
   const sample = await input.inputValue()
+  const withWarning = sample.replace('&type=tcp', '&spx=%2Fdemo&type=tcp')
   await client.selectOption('verge')
   await click('预览配置')
   await text('有效 3')
@@ -102,6 +131,7 @@ try {
   assert(!(await pre.innerText()).includes('12345678-1234'))
   const yaml = await download('full.yaml')
   assert(yaml.includes('proxy-groups:') && yaml.includes('12345678-1234'))
+  await page.waitForTimeout(200)
   await screenshot('preview')
   for (const mode of ['speed', 'backup']) {
     await template.selectOption(mode)
@@ -119,6 +149,7 @@ try {
   await text('有效 3')
   const json = await download('singbox.json')
   assert.equal(JSON.parse(json).outbounds.length, 4)
+  await input.fill(withWarning)
   await client.selectOption('links')
   const links = await download('links.txt')
   assert.equal(links.split('\n').length, 3)
@@ -136,6 +167,19 @@ try {
   await click('复制配置')
   await page.waitForFunction(() => window.__copy)
   assert.equal(await page.evaluate(() => window.__copy), links)
+  // HTTP and privacy-restricted browsers can reject both clipboard APIs.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw new DOMException('Denied', 'NotAllowedError')
+    }
+    document.execCommand = () => {
+      throw new DOMException('Denied', 'NotAllowedError')
+    }
+  })
+  await click('复制配置')
+  await page.getByText(/复制权限受限，请下载配置/).waitFor()
+  assert.equal(await page.locator('textarea').count(), 1)
+  assert.equal(await input.inputValue(), withWarning)
   await client.selectOption('v2ray')
   const encoded = await download('base64.txt')
   assert.equal(Buffer.from(encoded, 'base64').toString('utf8'), links)
@@ -161,6 +205,7 @@ try {
   assert.equal(await input.inputValue(), sample)
   await client.selectOption('mihomo')
   await template.selectOption('select')
+  await input.fill(withWarning)
   await click('下载配置')
   await text('请核对转换提示')
   await click('取消')
@@ -178,6 +223,36 @@ try {
   await click('清空')
   assert.equal(await input.inputValue(), '')
   await screenshot('mobile')
+  // Large outputs avoid token-by-token DOM rendering. They remain complete and masked.
+  const many = Array.from(
+    { length: 150 },
+    (_, i) => 'socks5://user:dummy-secret@node' + i + '.example.invalid:1080#Node' + i,
+  ).join('\n')
+  await input.fill(many)
+  await text('有效 150')
+  const large = await pre.innerText()
+  assert(large.includes('Node149') && !large.includes('dummy-secret'))
+  assert.equal(await pre.locator('.code-line').count(), 0)
+  await checkWidth(320)
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'too-large.txt', mimeType: 'text/plain', buffer: Buffer.alloc(2097153) })
+  await page.getByText(/文件不能超过 2 MiB/).waitFor()
+  assert.equal(await input.inputValue(), many)
+  await client.selectOption('verge')
+  await client.selectOption('singbox')
+  await input.fill('socks5://local.example.invalid:1080#Latest')
+  await client.selectOption('links')
+  const recent = await download('links.txt')
+  assert(recent.includes('Latest') && !recent.includes('Node149'))
+  await client.selectOption('mihomo')
+  await input.fill('socks5://local.example.invalid:1080#Mobile')
+  await click('预览配置')
+  await text('有效 1')
+  await page.waitForFunction(() => document.activeElement?.classList.contains('results'))
+  await click('返回输入')
+  await page.waitForFunction(() => document.activeElement?.classList.contains('source-card'))
+  await click('清空')
   assert.deepEqual(requests, [])
   assert.deepEqual(errors, [])
   assert(!JSON.stringify(await context.storageState()).includes('example.invalid'))

@@ -141,29 +141,39 @@ export const loaded = ref(false),
   startError = ref('')
 export const current = ref(''),
   currentSub = computed(() => data.value.subs.find((s) => s.id === current.value))
-export const page = ref<Page>('nodes'),
+export const page = ref<Page>('convert'),
   mobileMenu = ref(false)
+// A one-time handoff from the overview. A regular visit shows the entire library.
+export const nextNodeFilter = ref<Kind | ''>('')
+export function browseProtocol(protocol: Kind) {
+  nextNodeFilter.value = protocol
+  go('nodes')
+}
 export const conversionStart = shallowRef<{ ids: string[]; text: string } | null>(null)
 export function startConversion(ids: string[] = [], text = '') {
   conversionStart.value = { ids: ids.slice(), text }
   go('convert')
 }
-function initialTheme() {
+type Preference = 'nh-theme' | 'nh-current' | 'nh-folded' | 'nh-view'
+export function preference(key: Preference) {
   try {
-    return localStorage.getItem('nh-theme') === 'dark' ? 'dark' : 'light'
+    return localStorage.getItem(key)
   } catch {
-    return 'light'
+    return null
   }
 }
-export const theme = ref(initialTheme())
+export function remember(key: Preference, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Optional UI preferences should not prevent the panel or converter from opening.
+  }
+}
+export const theme = ref(preference('nh-theme') === 'dark' ? 'dark' : 'light')
 export function setTheme(next: string) {
   theme.value = next
   document.documentElement.dataset.theme = next
-  try {
-    localStorage.setItem('nh-theme', next)
-  } catch {
-    // A storage-blocked browser can still run the standalone converter.
-  }
+  remember('nh-theme', next)
 }
 setTheme(theme.value)
 export function go(to: Page) {
@@ -176,7 +186,7 @@ export function go(to: Page) {
 }
 export function readHash() {
   const to = location.hash.slice(1)
-  go(Object.hasOwn(titles, to) ? (to as Page) : 'nodes')
+  go(Object.hasOwn(titles, to) ? (to as Page) : 'convert')
 }
 export type DialogName =
   | 'node'
@@ -302,9 +312,13 @@ export function affected(ids: string[]) {
 export const byId = <T extends Group>(arr: T[], id: string) => arr.find((v) => v.id === id)
 export function switchSub(id: string) {
   current.value = id
-  localStorage.setItem('nh-current', id)
+  remember('nh-current', id)
 }
-export async function copy(value: string, msg = '已复制到剪贴板') {
+export async function copy(
+  value: string,
+  msg = '已复制到剪贴板',
+  fallback = '复制权限受限，请选中文字手动复制',
+) {
   try {
     await navigator.clipboard.writeText(value)
     notify(msg)
@@ -314,10 +328,20 @@ export async function copy(value: string, msg = '已复制到剪贴板') {
     box.style.position = 'fixed'
     box.style.opacity = '0'
     ;(document.querySelector('dialog[open]') || document.body).appendChild(box)
-    box.select()
-    const copied = document.execCommand('copy')
-    box.remove()
-    notify(copied ? msg : '复制权限受限，请选中文字手动复制', !copied)
+    const focused = document.activeElement
+    let copied = false
+    try {
+      box.readOnly = true
+      box.select()
+      copied = document.execCommand('copy')
+    } catch {
+      // Some HTTP and restricted contexts block both clipboard APIs.
+    } finally {
+      box.value = ''
+      box.remove()
+      if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+    }
+    notify(copied ? msg : fallback, !copied)
   }
 }
 export async function api<T = any>(op: string, payload?: unknown): Promise<T> {
@@ -360,7 +384,7 @@ export async function refresh(announce = false) {
     const fresh = await api<Catalog>('state')
     if (!session.value.authenticated || fresh.rev < data.value.rev) return
     data.value = fresh
-    const chosen = current.value || localStorage.getItem('nh-current') || ''
+    const chosen = current.value || preference('nh-current') || ''
     current.value = byId(fresh.subs, chosen)?.id || fresh.subs[0]?.id || ''
     if (announce) notify('已刷新')
   } finally {

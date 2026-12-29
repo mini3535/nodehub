@@ -2,9 +2,9 @@
 
 把自建节点转换为 Clash Verge Rev、OpenClash 等客户端可用的配置，或为每台设备生成能单独撤销的订阅链接。一个轻量服务同时管理节点库、转换、发布和备份。
 
-**v0.1.6** · 中文界面 · 单管理员 · Go 单进程 · SQLite · Apache-2.0
+**v0.1.7** · 中文界面 · 单管理员 · Go 单进程 · SQLite · Apache-2.0
 
-[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.6/nodehub-v0.1.6-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
+[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.7/nodehub-v0.1.7-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
 
 | 想要做什么 | 选择 |
 | --- | --- |
@@ -35,9 +35,13 @@ curl -fsSL --retry 3 https://github.com/mini3535/nodehub/releases/latest/downloa
 
 ## 自托管界面
 
+打开面板默认进入「订阅转换」。左侧放节点和客户端，右侧切换「配置文件」或「订阅链接」。手机点预览会跳到结果，点「返回输入」继续编辑。
+
 ![订阅转换](docs/images/convert.png)
 
-[手机转换页](docs/images/convert-mobile.png) · [节点管理](docs/images/nodes.png) · [手机布局](docs/images/mobile.png) · [深色主题](docs/images/dark.png) · [部署](docs/DEPLOY.md) · [客户端接入](docs/COMPATIBILITY.md) · [备份恢复](docs/BACKUP.md) · [验证结果](docs/VALIDATION.md)
+[手机转换](docs/images/convert-mobile.png) · [签发链接](docs/images/link.png) · [节点列表](docs/images/nodes.png) · [卡片视图](docs/images/cards.png) · [工作台](docs/images/overview.png) · [深色主题](docs/images/dark.png)
+
+[操作和设计参考](docs/UI.md) · [部署](docs/DEPLOY.md) · [客户端接入](docs/COMPATIBILITY.md) · [备份恢复](docs/BACKUP.md) · [验证结果](docs/VALIDATION.md)
 
 ## 在本机试用完整面板
 
@@ -51,9 +55,10 @@ curl -fsSL --retry 3 https://github.com/mini3535/nodehub/releases/latest/downloa
 
 ## 把节点转成订阅
 
-1. 在「订阅转换」粘贴节点或 HTTPS 订阅地址，每行一个。也可选择节点库、拖入文件，或粘贴 Base64、Mihomo YAML、sing-box JSON。远程来源需点击「读取并预览」。
+1. 粘贴节点链接，每行一个，或拖入 Base64、Mihomo YAML 或 sing-box JSON 文件。自托管版还可从节点列表直接点「转换」，或粘贴 HTTPS 订阅地址并点「读取并预览」。
 2. 选择客户端与模板。Clash Verge Rev 和 OpenClash 可使用「手动选择」。路由器已维护本地规则时选「仅节点 Provider」。高级设置可按名称和协议筛选。
-3. **临时使用**可预览、下载或复制配置，节点库保持不变。**持续订阅**请先在系统设置填写设备能访问的 HTTPS 根地址，再点「生成订阅链接」。复制这次显示的链接，添加到客户端。生成时会保存选中的节点、发布独立订阅并签发设备授权。
+3. 浏览器版自动预览，自托管版点「预览配置」。可以放大查看脱敏结果，出错时展开「解析明细」检查原因。对能匹配原文的错误行，点「定位输入」直接修改。
+4. **临时使用**选「配置文件」复制或下载，节点库保持不变。**持续订阅**请先在系统设置填写设备能访问的 HTTPS 根地址，切换到「订阅链接」，核对名称、设备和有效期，点「生成订阅链接」。生成时会保存节点、发布新订阅并签发设备授权。链接仅显示一次，请复制到对应客户端。
 
 从 Shadowrocket 复制的 VLESS 分享链接可直接粘贴。即使 `vless://` 后看不到 `@` 和端口，也无需手动解码。带 `pbk` 和 `xtls=2` 的链接会保留 REALITY 与 Vision 设置。[查看支持的参数](docs/COMPATIBILITY.md#vless-分享链接)
 
@@ -71,7 +76,7 @@ curl -fsSL --retry 3 https://github.com/mini3535/nodehub/releases/latest/downloa
 
 ## 当前范围
 
-| 功能 | v0.1.6 |
+| 功能 | v0.1.7 |
 | --- | --- |
 | 转换 | Mihomo 完整配置、仅节点 Provider、sing-box JSON、逐行分享链接和通用 Base64 |
 | 节点库 | VLESS、VMess、Trojan、AnyTLS、Shadowsocks、SOCKS5、Hysteria2、TUIC 的常用参数。支持卡片、列表、拖动排序、标签、分组、批量管理和本地字段检查 |

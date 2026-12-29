@@ -56,12 +56,12 @@ tailscale funnel status
 
 ## Docker 离线安装包
 
-离线包与在线安装使用同一菜单和相同的系统依赖。将 [双架构 ZIP](https://github.com/mini3535/nodehub/releases/download/v0.1.6/nodehub-v0.1.6-docker.zip) 和 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.6/SHA256SUMS) 下载到同一空目录，可以在联网设备上下载后转到服务器。以下命令适用于 Linux。
+离线包与在线安装使用同一菜单和相同的系统依赖。将 [双架构 ZIP](https://github.com/mini3535/nodehub/releases/download/v0.1.7/nodehub-v0.1.7-docker.zip) 和 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.7/SHA256SUMS) 下载到同一空目录，可以在联网设备上下载后转到服务器。以下命令适用于 Linux。
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-unzip nodehub-v0.1.6-docker.zip
-cd nodehub-v0.1.6-docker
+unzip nodehub-v0.1.7-docker.zip
+cd nodehub-v0.1.7-docker
 sh install.sh
 ```
 
@@ -71,10 +71,10 @@ sh install.sh
 
 ## 用容器仓库镜像安装
 
-[GitHub 容器仓库](https://github.com/mini3535/nodehub/pkgs/container/nodehub) 中的 `ghcr.io/mini3535/nodehub:0.1.6` 支持 Linux AMD64 和 ARM64。在线版 Compose 固定版本，不在服务器上编译。使用新的空目录，在该目录下执行以下命令。
+[GitHub 容器仓库](https://github.com/mini3535/nodehub/pkgs/container/nodehub) 中的 `ghcr.io/mini3535/nodehub:0.1.7` 支持 Linux AMD64 和 ARM64。在线版 Compose 固定版本，不在服务器上编译。使用新的空目录，在该目录下执行以下命令。
 
 ```sh
-curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.6/compose.ghcr.yaml -o compose.yaml
+curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.7/compose.ghcr.yaml -o compose.yaml
 docker compose pull
 docker compose up -d --wait
 docker compose exec nodehub /nodehub -show-setup-key
@@ -90,7 +90,7 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-docker load -i nodehub-v0.1.6-linux-amd64.docker.tar.gz
+docker load -i nodehub-v0.1.7-linux-amd64.docker.tar.gz
 docker compose up -d --wait --no-build --pull never
 docker compose exec nodehub /nodehub -show-setup-key
 ```
@@ -99,8 +99,8 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf nodehub-v0.1.6-linux-amd64.tar.gz
-cd nodehub-v0.1.6-linux-amd64
+tar -xzf nodehub-v0.1.7-linux-amd64.tar.gz
+cd nodehub-v0.1.7-linux-amd64
 ```
 
 离线构建镜像运行 `docker compose up -d --build --wait`。包内的 Dockerfile 会复制预编译程序和许可文件。在源码仓库中运行同一命令会联网获取编译工具和依赖。首次启动后用 `docker compose exec nodehub /nodehub -show-setup-key` 读取密钥。
@@ -187,7 +187,7 @@ sh ~/nodehub.sh --upgrade --domain panel.example.org --https-port 8443 --port 89
 
 此时将同机 HTTPS 反代指向 `http://127.0.0.1:8969`。已有 Funnel 的实例选 0 即可沿用入口。切换访问方式前请先关闭原 Funnel。更换浏览器入口后，若订阅也使用旧域名或端口，请核对“系统设置”里的订阅地址，更新客户端链接的主机和端口，保留授权路径。
 
-- 支持 v0.1.1 至 v0.1.6 的标准清单。在线脚本使用 GHCR，离线包使用内置镜像。自定义清单、项目名、挂载或额外环境变量请按下方步骤合并。
+- 支持 v0.1.1 至 v0.1.7 的标准清单。在线脚本使用 GHCR，离线包使用内置镜像。自定义清单、项目名、挂载或额外环境变量请按下方步骤合并。
 - 保留 `nodehub_nodehub-data`、管理员密码、节点和设备链接。容器重建时服务短暂中断，需要重新登录。仅剩带有正确项目标签的数据卷时，可用上面的显式入口命令重建容器。只有清单或网络时，显式指定升级和入口会新建空卷，请先确认数据位置。
 - 拉取成功才会替换配置。原清单和 `.env` 备份在项目目录的 `.nodehub-backup.*` 中。这是配置备份，数据库和主密钥需要单独备份。启动检查失败会还原配置，若原容器正在运行且有原清单，还会尝试启动旧服务。请核对输出中的实际端口和 HTTPS 验证结果。
 - 本机检查成功后，原项目目录中可识别的官方旧版 `install-online.sh` 或 `install.sh` 会先备份，再链接到当前菜单。自定义脚本和已有符号链接保留原样。请保留新脚本或离线包目录。
@@ -200,7 +200,7 @@ sh ~/nodehub.sh --upgrade --domain panel.example.org --https-port 8443 --port 89
 
 ```sh
 cp compose.ghcr.yaml compose.ghcr.yaml.v0.1.2
-curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.6/compose.ghcr.yaml -o compose.ghcr.yaml.new
+curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.7/compose.ghcr.yaml -o compose.ghcr.yaml.new
 # 核对 .new 文件并合并自定义设置后，再替换旧文件。
 mv compose.ghcr.yaml.new compose.ghcr.yaml
 docker compose -f compose.ghcr.yaml pull

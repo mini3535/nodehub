@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { Moon, Sun, BookOpen, LoaderCircle, ShieldCheck, ArrowUpRight } from '@lucide/vue'
+import { Moon, Sun, BookOpen, LoaderCircle, Server, ArrowUpRight, GitBranch } from '@lucide/vue'
 import { version } from '../package.json'
 import { data, theme, setTheme, promptInfo } from '../src/ui'
 import Convert from '../src/Convert.vue'
@@ -79,18 +79,12 @@ onUnmounted(() => {
     <nav class="site-wrap row" aria-label="NodeHub">
       <div class="brand">
         <img src="/mark.svg" alt="" />
-        <span class="brand-text">
-          Node
-          <span>Hub</span>
-        </span>
+        <span class="brand-text">NodeHub</span>
       </div>
-      <span class="site-mode">
-        <ShieldCheck />
-        浏览器版
-      </span>
+      <span class="site-mode">浏览器版</span>
       <a class="push site-source" :href="repo" target="_blank" rel="noopener noreferrer">
+        <GitBranch />
         GitHub
-        <ArrowUpRight />
       </a>
       <a
         class="site-guide"
@@ -119,21 +113,25 @@ onUnmounted(() => {
       正在加载本地转换模块…
     </div>
     <section class="site-extra">
+      <span class="symbol"><Server /></span>
       <div>
-        <h2>想给设备生成订阅链接？</h2>
-        <p>自托管版支持节点管理、远程订阅读取和按设备撤销链接。</p>
+        <h2>需要长期订阅链接？</h2>
+        <p>在自己的服务器上管理节点、读取远程订阅，并为每台设备生成独立链接。</p>
       </div>
-      <a class="secondary" :href="repo + '/releases/latest'" target="_blank" rel="noopener noreferrer">
+      <a
+        class="secondary compact"
+        :href="repo + '/releases/latest'"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
         下载自托管版
         <ArrowUpRight />
       </a>
     </section>
     <footer>
-      NodeHub v{{ version }} ·
+      <span>NodeHub v{{ version }}</span>
       <a :href="repo" target="_blank" rel="noopener noreferrer">GitHub</a>
-      ·
       <a href="./LICENSE">Apache-2.0</a>
-      ·
       <a href="./THIRD_PARTY_NOTICES.txt">第三方声明</a>
     </footer>
   </main>
