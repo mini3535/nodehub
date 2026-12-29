@@ -186,6 +186,9 @@ func (n Node) Check() error {
 	n.Options = maps.Clone(n.Options)
 	return n.Validate()
 }
+func reservedName(name string) bool {
+	return slices.Contains([]string{"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL", "自动选择", "手动选择", "故障转移", "节点选择"}, strings.ToUpper(name))
+}
 func (n *Node) Validate() error {
 	n.Name = strings.TrimSpace(n.Name)
 	n.Type = strings.ToLower(strings.TrimSpace(n.Type))
@@ -193,7 +196,7 @@ func (n *Node) Validate() error {
 	if !ValidLabel(n.Name, 80) {
 		return errors.New("名称须为 1–80 字，不能包含英文逗号或控制字符")
 	}
-	if slices.Contains([]string{"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL", "自动选择", "手动选择", "故障转移", "节点选择"}, strings.ToUpper(n.Name)) {
+	if reservedName(n.Name) {
 		return errors.New("节点名与内置策略冲突")
 	}
 	if !ValidHost(n.Server) {

@@ -3,6 +3,8 @@ import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import {
   PanelsTopLeft,
   Server,
+  Gauge,
+  Network,
   Layers,
   Waypoints,
   Rss,
@@ -62,23 +64,31 @@ import {
   switchSub,
   editSub,
   type Page,
+  authChanges,
+  type Session,
 } from './ui'
 import Nodes from './Nodes.vue'
 import Convert from './Convert.vue'
 import Library from './Library.vue'
+import Chains from './Chains.vue'
+import Probes from './Probes.vue'
+import Portal from './Portal.vue'
 import DialogHost from './DialogHost.vue'
 import Feedback from './Feedback.vue'
 import { startError } from './ui'
 const items: { id: Page; icon: any; section?: string }[] = [
   { id: 'overview', icon: PanelsTopLeft, section: '工作区' },
-  { id: 'convert', icon: ArrowRightLeft },
-  { id: 'nodes', icon: Layers },
-  { id: 'subscriptions', icon: Rss },
-  { id: 'devices', icon: ShieldCheck },
-  { id: 'policies', icon: Waypoints, section: '配置与系统' },
   { id: 'servers', icon: Server },
+  { id: 'probes', icon: Gauge },
+  { id: 'nodes', icon: Layers, section: '节点与订阅' },
+  { id: 'chains', icon: Network },
+  { id: 'policies', icon: Waypoints },
+  { id: 'convert', icon: ArrowRightLeft },
+  { id: 'subscriptions', icon: Rss },
+  { id: 'devices', icon: ShieldCheck, section: '管理' },
   { id: 'settings', icon: Settings },
 ]
+const username = ref('admin')
 const folded = ref(preference('nh-folded') === '1'),
   menu = ref(''),
   password = ref(''),
@@ -99,12 +109,17 @@ watch(mobileMenu, async (open) => {
   else if (!dialog.value && compact.matches) navButton.value?.focus({ preventScroll: true })
 })
 let statusTimer = 0
-async function statusCheck() {
-  if (!document.hidden && session.value.authenticated) {
+async function statusCheck(event?: Event) {
+  if ((!document.hidden || event?.type === 'message') && session.value.authenticated) {
     try {
-      const status = await api<{ authenticated: boolean }>('session')
+      const status = await api<Session>('session')
       reachable.value = true
-      if (!status.authenticated && session.value.authenticated) await refresh()
+      if (
+        !status.authenticated ||
+        status.role !== session.value.role ||
+        status.account !== session.value.account
+      )
+        location.reload()
     } catch {
       reachable.value = false
     }
@@ -114,6 +129,10 @@ watch(
   () => session.value.authenticated,
   (active) => {
     if (active) reachable.value = true
+    else {
+      username.value = 'admin'
+      document.title = '登录 · NodeHub'
+    }
   },
 )
 function toggleFold() {
@@ -127,6 +146,7 @@ function keydown(e: KeyboardEvent) {
   }
   if (
     session.value.authenticated &&
+    session.value.role !== 'member' &&
     (e.metaKey || e.ctrlKey) &&
     e.key.toLowerCase() === 'k' &&
     !dialog.value &&
@@ -157,12 +177,14 @@ async function signIn() {
   busy.value = true
   try {
     await api(session.value.initialized ? 'login' : 'setup', {
+      username: session.value.initialized ? username.value.trim() : 'admin',
       password: password.value,
       key: setupKey.value,
     })
     password.value = repeat.value = setupKey.value = ''
     show.value = false
     await boot()
+    if (session.value.role === 'admin') document.title = titles[page.value] + ' · NodeHub'
   } catch (e) {
     loginError.value = (e as Error).message
   } finally {
@@ -175,6 +197,7 @@ onMounted(() => {
   boot()
   statusTimer = window.setInterval(statusCheck, 60000)
   document.addEventListener('visibilitychange', statusCheck)
+  authChanges?.addEventListener('message', statusCheck)
   window.addEventListener('hashchange', readHash)
   window.addEventListener('keydown', keydown)
   document.addEventListener('click', outside)
@@ -183,6 +206,7 @@ onUnmounted(() => {
   compact.removeEventListener('change', closeDrawer)
   window.clearInterval(statusTimer)
   document.removeEventListener('visibilitychange', statusCheck)
+  authChanges?.removeEventListener('message', statusCheck)
   window.removeEventListener('hashchange', readHash)
   window.removeEventListener('keydown', keydown)
   document.removeEventListener('click', outside)
@@ -197,7 +221,8 @@ function openSettings() {
 }
 </script>
 <template>
-  <div v-if="!loaded || startError || !session.authenticated || !data.rev" class="gate" role="main">
+  <Portal v-if="loaded && session.authenticated && session.role === 'member'" />
+  <div v-else-if="!loaded || startError || !session.authenticated || !data.rev" class="gate" role="main">
     <div v-if="!loaded || startError || (session.authenticated && !data.rev)" class="gate-status">
       <img src="/mark.svg" alt="" width="58" />
       <h2>{{ startError || '正在打开 NodeHub' }}</h2>
@@ -214,10 +239,29 @@ function openSettings() {
         <div>
           <h1>{{ session.initialized ? '欢迎回来' : '创建管理员' }}</h1>
           <p class="muted">
-            {{ session.initialized ? '登录以管理你的节点与订阅' : '首次使用，请设置管理员登录密码。' }}
+            {{
+              session.initialized
+                ? '管理员使用 admin，订阅用户使用分配的账号。'
+                : '首次使用，请设置管理员登录密码。'
+            }}
           </p>
         </div>
+        <label class="field" v-if="session.initialized">
+          用户名
+          <div class="input-wrap">
+            <UserRound />
+            <input
+              type="text"
+              name="username"
+              autocomplete="username"
+              required
+              v-model.trim="username"
+              placeholder="管理员为 admin"
+            />
+          </div>
+        </label>
         <input
+          v-else
           type="text"
           name="username"
           value="admin"
@@ -241,7 +285,7 @@ function openSettings() {
           <small>请在服务器上查看 setup.key，初始化后自动失效。</small>
         </label>
         <label class="field">
-          管理员密码
+          {{ session.initialized ? '密码' : '管理员密码' }}
           <div class="input-wrap">
             <LockKeyhole />
             <input
@@ -454,6 +498,8 @@ function openSettings() {
       <main>
         <Nodes v-if="page === 'nodes'" />
         <Convert v-else-if="page === 'convert'" />
+        <Probes v-else-if="page === 'probes'" />
+        <Chains v-else-if="page === 'chains'" />
         <Library v-else :key="page" />
       </main>
     </div>

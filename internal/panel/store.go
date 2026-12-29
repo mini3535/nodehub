@@ -1,4 +1,4 @@
-// Package panel contains the single-user control plane. A write commits an
+// Package panel contains the self-hosted control plane. A write commits an
 // encrypted catalog and any changed releases in the same SQLite transaction.
 package panel
 
@@ -27,7 +27,7 @@ import (
 	"nodehub/internal/catalog"
 )
 
-const Version = "0.1.7"
+const Version = "0.1.8"
 const retained = 10
 
 type Options struct {
@@ -44,6 +44,7 @@ type Device struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	SubID   string `json:"subId"`
+	UserID  string `json:"userId,omitempty"`
 	Digest  string `json:"digest,omitempty"`
 	Created int64  `json:"created"`
 	Expires int64  `json:"expires"`
@@ -63,6 +64,7 @@ type Release struct {
 	Time    int64  `json:"time"`
 	Count   int    `json:"count"`
 	Format  string `json:"format"`
+	Chains  bool   `json:"chains,omitempty"`
 }
 type Data struct {
 	Rev       int64                  `json:"rev"`
@@ -71,8 +73,11 @@ type Data struct {
 	Nodes     []catalog.Node         `json:"nodes"`
 	Groups    []catalog.Group        `json:"groups"`
 	Servers   []catalog.Server       `json:"servers"`
+	Chains    []catalog.Chain        `json:"chains"`
 	Subs      []catalog.Subscription `json:"subs"`
 	Policies  []catalog.Policy       `json:"policies"`
+	Probes    []Probe                `json:"probes"`
+	Users     []User                 `json:"users"`
 	Devices   []Device               `json:"devices"`
 	Events    []Event                `json:"events"`
 	Releases  []Release              `json:"releases"`
@@ -114,9 +119,21 @@ func (d *Data) node(id string) *catalog.Node {
 func (d *Data) redacted() Data {
 	out := *d
 	out.Password = ""
+	if out.Chains == nil {
+		out.Chains = []catalog.Chain{}
+	}
 	out.Nodes = make([]catalog.Node, len(d.Nodes))
 	for i, n := range d.Nodes {
 		out.Nodes[i] = n.Public()
+	}
+	out.Probes = append([]Probe{}, d.Probes...)
+	for i := range out.Probes {
+		out.Probes[i].Digest = ""
+	}
+	out.Users = append([]User{}, d.Users...)
+	for i := range out.Users {
+		out.Users[i].Password = ""
+		out.Users[i].Generation = ""
 	}
 	out.Devices = slices.Clone(d.Devices)
 	for i := range out.Devices {
@@ -225,6 +242,7 @@ func NewStore(opt Options) (*Store, error) {
 	st.db.SetMaxOpenConns(1)
 	_, err = st.db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
  CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY CHECK(id=1), sealed BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS probe_samples(server TEXT NOT NULL, at INTEGER NOT NULL,sealed BLOB NOT NULL,PRIMARY KEY(server,at));
  CREATE TABLE IF NOT EXISTS releases(sub TEXT NOT NULL, version INTEGER NOT NULL, sealed BLOB NOT NULL, PRIMARY KEY(sub,version));`)
 	if err != nil {
 		return nil, err
@@ -281,7 +299,7 @@ func (s *Store) decode(context string, blob []byte, dst any) error {
 var ErrConflict = errors.New("数据已变更，请刷新后再操作")
 
 // The catalog is immutable for concurrent readers. Copy before editing, swap
-// only after the database commit. Revision 0 is reserved for local setup.
+// only after the database commit. Revision 0 requires resolving all state inside the transaction.
 func (s *Store) write(rev int64, change func(*Data, *sql.Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -335,7 +353,7 @@ func (s *Store) snapshot(q querier, id string, v int) (catalog.Snapshot, error) 
 	return snap, err
 }
 func (s *Store) publish(d *Data, tx *sql.Tx, sub *catalog.Subscription) error {
-	snap, err := catalog.Build(*sub, d.Nodes, d.Policies, false)
+	snap, err := d.build(*sub, false)
 	if err != nil {
 		return bad(sub.Name + " · " + err.Error())
 	}
@@ -353,8 +371,12 @@ func (s *Store) publish(d *Data, tx *sql.Tx, sub *catalog.Subscription) error {
 		return err
 	}
 	d.Releases = slices.DeleteFunc(d.Releases, func(r Release) bool { return r.SubID == sub.ID && r.Version <= v-retained })
-	d.Releases = append([]Release{{sub.ID, v, time.Now().Unix(), len(snap.Members), snap.Format}}, d.Releases...)
-	d.event("发布订阅", fmt.Sprintf("%s · v%d · %d 个节点", sub.Name, v, len(snap.Members)))
+	d.Releases = append([]Release{{SubID: sub.ID, Version: v, Time: time.Now().Unix(), Count: len(snap.Members), Format: snap.Format, Chains: sub.Scope == "chains"}}, d.Releases...)
+	unit := "节点"
+	if sub.Scope == "chains" {
+		unit = "链路"
+	}
+	d.event("发布订阅", fmt.Sprintf("%s · v%d · %d 个%s", sub.Name, v, len(snap.Members), unit))
 	return nil
 }
 func (s *Store) seed(d *Data, tx *sql.Tx) error {
@@ -386,6 +408,9 @@ func (s *Store) seed(d *Data, tx *sql.Tx) error {
 		}
 		n.Tags = []string{[]string{"常用", "低延迟", "备用", "常用", "流媒体", "备用"}[i%6]}
 		d.Nodes = append(d.Nodes, n)
+	}
+	if len(d.Nodes) >= 2 {
+		d.Chains = []catalog.Chain{{ID: "example-route", Name: "示例链路", Nodes: []string{d.Nodes[0].ID, d.Nodes[1].ID}}}
 	}
 	d.Subs = []catalog.Subscription{{ID: "desktop", Name: "日常订阅", Format: "full", Scope: "all", PolicyID: "select", Groups: []string{}, Nodes: []string{}, Excluded: []string{}}, {ID: "router", Name: "家庭路由器", Format: "provider", Scope: "groups", Groups: []string{"home"}, Nodes: []string{}, Excluded: []string{}}}
 	for i := range d.Subs {

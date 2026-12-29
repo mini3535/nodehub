@@ -15,12 +15,15 @@ import {
   openDialog,
   protocols,
   endpoint,
-  members,
+  draftCount,
   type Page,
 } from './ui'
 import NodeForm from './NodeForm.vue'
 import ImportDialog from './ImportDialog.vue'
 import Editor from './Editor.vue'
+import ChainEditor from './ChainEditor.vue'
+import UserEditor from './UserEditor.vue'
+import ProbeDialog from './ProbeDialog.vue'
 import Publishing from './Publishing.vue'
 const box = ref<HTMLDialogElement>(),
   ctx = dialog.value!,
@@ -53,7 +56,9 @@ const result = computed(() => {
   const ns = data.value.nodes
   const disabled = ns.filter((n) => n.disabled),
     unsafe = ns.filter((n) => n.options?.['skip-cert-verify']),
-    empty = data.value.subs.filter((s) => members(s).length === 0)
+    empty = data.value.subs.filter(
+      (s) => draftCount(s) === 0 || (s.scope === 'chains' && draftCount(s) !== s.chains?.length),
+    )
   const keyCounts = new Map<string, number>()
   for (const n of ns) {
     const k = n.type + ' ' + endpoint(n)
@@ -76,7 +81,22 @@ function clickBackground(e: MouseEvent) {
   if (e.target !== box.value || !box.value) return
   const r = box.value.getBoundingClientRect()
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
-    if (!['node', 'policy', 'subscription', 'group', 'server', 'import', 'link'].includes(kind)) close()
+    if (
+      ![
+        'node',
+        'policy',
+        'subscription',
+        'group',
+        'server',
+        'import',
+        'link',
+        'user',
+        'chain',
+        'probe',
+        'probeConfig',
+      ].includes(kind)
+    )
+      close()
   }
 }
 onMounted(() => {
@@ -92,7 +112,19 @@ onUnmounted(() => {
     ref="box"
     aria-labelledby="dialog-title"
     class="modal main-dialog"
-    :class="{ wide: ['node', 'import', 'subscription', 'preview', 'policy'].includes(kind) }"
+    :class="{
+      wide: [
+        'node',
+        'import',
+        'subscription',
+        'preview',
+        'policy',
+        'chain',
+        'chainPreview',
+        'trend',
+        'probeConfig',
+      ].includes(kind),
+    }"
     @click="clickBackground"
     @cancel.prevent="close"
   >
@@ -106,6 +138,9 @@ onUnmounted(() => {
     </div>
     <NodeForm v-if="kind === 'node' || kind === 'assign'" :id="ctx.id" :assign="kind === 'assign'" />
     <ImportDialog v-else-if="kind === 'import'" />
+    <ChainEditor v-else-if="kind === 'chain' || kind === 'chainPreview'" />
+    <UserEditor v-else-if="kind === 'user'" />
+    <ProbeDialog v-else-if="['probe', 'probeConfig', 'trend'].includes(kind)" />
     <Editor v-else-if="['server', 'policy', 'group', 'subscription', 'batch', 'password'].includes(kind)" />
     <Publishing
       v-else-if="['preview', 'history', 'device', 'share', 'link', 'renew', 'provider'].includes(kind)"
@@ -208,7 +243,7 @@ onUnmounted(() => {
           <h3>3　分配设备</h3>
           <p>
             每台设备使用独立链接。在 Clash Verge Rev 或 OpenClash
-            中添加订阅并刷新。链接仅显示一次，也可以在设备与访问中撤销或重发。
+            中添加订阅并刷新。链接仅显示一次，也可以在用户与访问中撤销或重发。
           </p>
           <h3>数据保护</h3>
           <p>

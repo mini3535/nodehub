@@ -436,7 +436,7 @@ function beginDrag(id: string, event: DragEvent) {
         <select v-model="scope" aria-label="订阅筛选">
           <option value="">全部订阅范围</option>
           <option v-if="currentSub" value="sub">仅 {{ currentSub.name }}</option>
-          <option v-if="currentSub" value="out">已从当前订阅移出</option>
+          <option v-if="currentSub && currentSub.scope !== 'chains'" value="out">已从当前订阅移出</option>
         </select>
         <select v-model="server" aria-label="服务器筛选">
           <option value="">全部服务器</option>
@@ -493,14 +493,21 @@ function beginDrag(id: string, event: DragEvent) {
         <button class="flat" @click="openBatch('group')">加入组</button>
         <button class="flat" @click="editSub('', checked.slice())">建订阅</button>
         <button
-          v-if="currentSub && scope === 'sub'"
+          class="flat"
+          v-if="checked.length >= 2 && checked.length <= 6"
+          @click="openDialog('chain', '新建链路', { ids: checked.slice() })"
+        >
+          建链路
+        </button>
+        <button
+          v-if="currentSub && currentSub.scope !== 'chains' && scope === 'sub'"
           class="flat"
           @click="confirmNodes(checked.slice(), 'exclude', endSelect)"
         >
           移出订阅
         </button>
         <button
-          v-if="currentSub && scope === 'out'"
+          v-if="currentSub && currentSub.scope !== 'chains' && scope === 'out'"
           class="flat"
           @click="
             save('nodes/batch', { ids: checked, id: current, mode: 'include' }, '已恢复订阅范围', endSelect)
@@ -595,7 +602,10 @@ function beginDrag(id: string, event: DragEvent) {
               <Rss />
               新建订阅
             </button>
-            <button v-if="currentSub && within(currentSub, n)" @click="openActions(n, 'exclude')">
+            <button
+              v-if="currentSub && currentSub.scope !== 'chains' && within(currentSub, n)"
+              @click="openActions(n, 'exclude')"
+            >
               <FolderMinus />
               移出当前订阅
             </button>

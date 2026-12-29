@@ -56,7 +56,7 @@ func (s *Store) issueConversion(d *Data, tx *sql.Tx, in Request, result map[stri
 	if err = s.publish(d, tx, d.sub(id)); err != nil {
 		return err
 	}
-	token, err := d.issue(id, in.Name, in.Expires)
+	token, err := d.issue(id, in.Name, in.Expires, "")
 	if err != nil {
 		return err
 	}

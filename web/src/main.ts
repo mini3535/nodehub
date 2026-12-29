@@ -4,4 +4,5 @@ import './theme.css'
 import './nodes.css'
 import './panels.css'
 import './convert.css'
+import './management.css'
 createApp(App).mount('#app')

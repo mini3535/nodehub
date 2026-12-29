@@ -13,6 +13,19 @@
 
 Clash Verge Rev、OpenClash、FlClash、Nikki 和 Mihomo Party 选项共用 Mihomo 输出。客户端选项用于选择格式、提供操作提示和设备名称。Mihomo 之外的客户端不会继承面板里的分流模板。转换保持原节点使用的协议，无法给客户端增加其内核缺少的协议支持。
 
+## 多跳链路
+
+在[自托管面板的链式代理](PANEL.md#链式代理)中，按入口到出口选择 2–6 个已启用节点。可以直接下载，也可以把订阅的节点范围选为「链式代理」，按勾选顺序发布多个出口。
+
+| 输出 | 客户端处理 |
+| --- | --- |
+| Mihomo 完整 YAML | 各跳用 [`dialer-proxy`](https://github.com/MetaCubeX/Meta-Docs/blob/3554e256b3f64b6eadd1876b3dafdbbaa91b267b/docs/config/proxies/dialer-proxy.md) 指向上一跳。Clash Verge Rev 或 OpenClash 需保留这些字段和中转节点，避免额外覆写或扁平化转换 |
+| sing-box JSON | 各跳用 [`detour`](https://github.com/SagerNet/sing-box/blob/1914b7044e237153661c19205a4f9f9fc525354d/common/dialer/detour.go) 连接上一跳，手动选择器只列出口 |
+
+每条链路在选择组中只占一个位置，完整配置仍含中转节点的凭据。仅节点 Provider、通用 Base64 和逐行链接不支持此功能。普通转换器只处理节点，无法从导入的客户端配置自动还原链路、规则或选择组。请保留原链路草稿。
+
+内核能加载配置不保证各跳实际可达。请在自己的客户端检查连接顺序、UDP 支持和分流规则。本文的验证使用虚构节点，未接入实际线路或实体路由器。
+
 ## 从自建节点开始
 
 1. 在转换页粘贴每行一个节点链接。也可使用竖线分隔链接。在「节点管理」直接点节点行的「转换」，或在「批量管理」勾选多个节点后点「转换格式」。粘贴顺序会保留，节点库选择按库内顺序输出。

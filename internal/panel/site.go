@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"nodehub/internal/catalog"
 )
@@ -153,13 +154,33 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.authAction(w, r, op)
 		return
 	}
-	if !s.authed(r) {
+	if r.Method == "POST" && op == "probes/report" {
+		s.report(w, r)
+		return
+	}
+	login, authenticated := s.identity(r)
+	if !authenticated {
 		reject(w, 401, "请先登录")
+		return
+	}
+	if expected := r.Header.Get("X-NodeHub-Account"); expected != "" && expected != login.account() {
+		reject(w, 401, "登录账号已切换，请刷新页面")
+		return
+	}
+	if login.UserID != "" {
+		s.member(w, r, op, login)
 		return
 	}
 	if r.Method == "GET" {
 		d := s.store.read()
 		switch op {
+		case "probes":
+			points, err := s.store.samples(r.URL.Query().Get("id"))
+			if err != nil {
+				handleErr(w, err)
+				return
+			}
+			respond(w, 200, map[string]any{"points": points, "now": time.Now().Unix(), "offlineAfter": probeOffline})
 		case "diagnostics":
 			respond(w, 200, d.diagnose())
 		case "state":
@@ -243,6 +264,14 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 200, report)
+	case "chains/preview", "chains/export":
+		sub := catalog.Subscription{Scope: "chains", Chains: []string{in.ID}, Format: in.Sub.Format, PolicyID: in.Sub.PolicyID}
+		snap, err := d.build(sub, op == "chains/preview")
+		if err != nil {
+			reject(w, 400, err.Error())
+			return
+		}
+		respond(w, 200, map[string]any{"data": snap.Data, "warnings": d.warnings(sub)})
 	case "subs/preview":
 		result, err := s.store.preview(in)
 		if err != nil {
@@ -268,7 +297,7 @@ func (s *Site) download(w http.ResponseWriter, r *http.Request, token string) {
 	st := s.store
 	st.mu.RLock()
 	for _, device := range st.data.Devices {
-		if device.Digest != key || !device.valid() {
+		if device.Digest != key || !st.data.allowed(device) {
 			continue
 		}
 		sub := st.data.sub(device.SubID)

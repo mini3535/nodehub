@@ -36,6 +36,9 @@ def verify(out: Path, version: str) -> None:
         checks = archive.read(root + "SHA256SUMS").decode().splitlines()
         if len(checks) + 1 != len(archive.namelist()) or root + "install.sh" not in archive.namelist():
             raise ValueError("Incomplete Docker bundle checksum file")
+        for path in ("docs/PANEL.md", "docs/DEPLOY.md", "docs/BACKUP.md"):
+            if root + path not in archive.namelist():
+                raise ValueError(f"Missing offline instructions: {path}")
         installer = archive.read(root + "install.sh")
         if (installer.count(b"\noffline=true\n") != 1 or
                 installer.replace(b"\noffline=true\n", b"\noffline=false\n") != (out / "install-online.sh").read_bytes()):

@@ -18,6 +18,8 @@ def offline_bundle(out: Path, name: str, images: list[Path]) -> Path:
     files = {image.name: image for image in images}
     files.update({path: Path(path) for path in (
         "compose.yaml", ".env.example", "deploy/Caddyfile", "deploy/Caddyfile.panel", "docs/DEPLOY.md", "docs/BACKUP.md",
+        "docs/PANEL.md", "docs/images/overview.png", "docs/images/chains.png", "docs/images/users.png",
+        "docs/images/probes-mobile.png", "docs/images/portal-mobile.png",
         "SECURITY.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
     )})
     script = offline_installer()

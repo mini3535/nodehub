@@ -19,6 +19,7 @@ import (
 	// Include trusted fallback roots for HTTPS imports in scratch images.
 	_ "golang.org/x/crypto/x509roots/fallback"
 	"nodehub/internal/panel"
+	"nodehub/internal/probe"
 )
 
 func main() {
@@ -35,9 +36,10 @@ func run() error {
 	secure := flag.Bool("secure-cookie", envBool("COOKIE_SECURE", false), "通过 HTTPS 访问时启用 Secure Cookie")
 	setup := flag.Bool("setup-key", envBool("REQUIRE_SETUP_KEY", false), "首次设置时要求输入数据目录中的 setup.key。监听非回环地址时强制启用")
 	restore := flag.String("restore", "", "从 NodeHub 数据库备份恢复到新目录，然后退出")
-	keep := flag.Bool("keep-links", false, "仅当确认撤销记录完整，恢复时才保留设备授权")
+	keep := flag.Bool("keep-links", false, "仅当确认备份后权限和密码未变更，恢复时才保留订阅用户状态和设备授权")
 	health := flag.Bool("healthcheck", false, "检查本机正在运行的 NodeHub 进程并退出")
 	showKey := flag.Bool("show-setup-key", false, "从本机数据目录读取尚未使用的初始化密钥")
+	probeFile := flag.String("probe", "", "作为 Linux 探针运行，读取面板生成的 JSON 配置")
 	version := flag.Bool("version", false, "打印当前版本")
 	flag.Parse()
 	if *version {
@@ -46,6 +48,14 @@ func run() error {
 	}
 	if flag.NArg() != 0 {
 		return errors.New("参数无效，请用 -help 查看选项")
+	}
+	if *probeFile != "" {
+		if flag.NFlag() != 1 {
+			return errors.New("-probe 需单独使用")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return probe.Run(ctx, *probeFile)
 	}
 	if *showKey {
 		key, e := panel.SecretFile(filepath.Join(*dataDir, "setup.key"), false)

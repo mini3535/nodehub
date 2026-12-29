@@ -10,12 +10,15 @@ import (
 
 // buildSingBox emits a stand-alone loopback client profile. Never import
 // inbounds, API settings, paths, or DNS servers from an untrusted source.
-func buildSingBox(nodes []Node, names []string, redact bool) (string, error) {
+func buildSingBox(nodes []Node, names []string, via map[string]string, redact bool) (string, error) {
 	outbounds := []map[string]any{{"type": "selector", "tag": "节点选择", "outbounds": names, "default": names[0]}}
 	for _, n := range nodes {
 		out, err := singOutbound(n, redact)
 		if err != nil {
 			return "", fmt.Errorf("节点「%s」%w", n.Name, err)
+		}
+		if prior := via[n.Name]; prior != "" {
+			out["detour"] = prior
 		}
 		outbounds = append(outbounds, out)
 	}

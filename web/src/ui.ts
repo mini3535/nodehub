@@ -29,7 +29,8 @@ export type Format = keyof typeof formats
 export type Sub = Group & {
   format: Format
   ordered?: boolean
-  scope: 'all' | 'nodes' | 'groups'
+  scope: 'all' | 'nodes' | 'groups' | 'chains'
+  chains?: string[]
   groups: string[]
   nodes: string[]
   excluded: string[]
@@ -38,14 +39,43 @@ export type Sub = Group & {
   last: number
   single?: boolean
 }
-export type Device = Group & { subId: string; created: number; expires: number; revoked: boolean }
-export type Release = { subId: string; version: number; time: number; count: number; format: Format }
+export type Chain = Group & { nodes: string[]; disabled: boolean }
+export type User = Group & { subs: string[]; limit: number; expires: number; disabled: boolean }
+export type Probe = { serverId: string; created: number }
+export type Point = {
+  serverId: string
+  at: number
+  cpu: number
+  memoryUsed: number
+  memoryTotal: number
+  diskUsed: number
+  diskTotal: number
+  uptime: number
+}
+export type Device = Group & {
+  userId?: string
+  subId: string
+  created: number
+  expires: number
+  revoked: boolean
+}
+export type Release = {
+  chains?: boolean
+  subId: string
+  version: number
+  time: number
+  count: number
+  format: Format
+}
 export type Catalog = {
   rev: number
   publicUrl: string
   nodes: ProxyEntry[]
   groups: Group[]
   servers: Host[]
+  probes: Probe[]
+  chains: Chain[]
+  users: User[]
   policies: Policy[]
   subs: Sub[]
   devices: Device[]
@@ -54,6 +84,8 @@ export type Catalog = {
 }
 export type Session = {
   version: string
+  role?: 'admin' | 'member' | ''
+  account?: string
   authenticated: boolean
   initialized: boolean
   demo: boolean
@@ -81,6 +113,8 @@ export type Preview = {
 export type Page =
   | 'overview'
   | 'servers'
+  | 'probes'
+  | 'chains'
   | 'nodes'
   | 'convert'
   | 'policies'
@@ -90,11 +124,13 @@ export type Page =
 export const titles: Record<Page, string> = {
   overview: '工作台',
   servers: '服务器',
+  probes: '探针中心',
+  chains: '链式代理',
   nodes: '节点管理',
   convert: '订阅转换',
   policies: '分流策略',
   subscriptions: '订阅管理',
-  devices: '设备与访问',
+  devices: '用户与访问',
   settings: '系统设置',
 }
 export const protocols: Record<Kind, string> = {
@@ -121,6 +157,9 @@ export const blank = (): Catalog => ({
   nodes: [],
   groups: [],
   servers: [],
+  probes: [],
+  chains: [],
+  users: [],
   policies: [],
   subs: [],
   devices: [],
@@ -192,6 +231,12 @@ export type DialogName =
   | 'node'
   | 'group'
   | 'server'
+  | 'user'
+  | 'chain'
+  | 'chainPreview'
+  | 'probe'
+  | 'probeConfig'
+  | 'trend'
   | 'policy'
   | 'subscription'
   | 'import'
@@ -211,6 +256,8 @@ export type DialogName =
 export type Dialog = {
   kind: DialogName
   title: string
+  chainPreset?: { format: 'full' | 'singbox'; policyId: string }
+  ownerId?: string
   id: string
   ids: string[]
   mode: string
@@ -221,6 +268,7 @@ export const dialog = ref<Dialog | null>(null),
   dialogError = ref('')
 export function openDialog(kind: DialogName, title: string, props: Partial<Dialog> = {}) {
   dialogError.value = ''
+  toast.value.text = ''
   dialog.value = { kind, title, id: '', ids: [], mode: '', text: '', rev: data.value.rev, ...props }
 }
 export function closeDialog() {
@@ -273,8 +321,14 @@ const now = ref(Date.now() / 1000)
 window.setInterval(() => {
   now.value = Date.now() / 1000
 }, 15000)
+export const enabledUser = (u?: User) =>
+  !!u && !u.disabled && (!u.expires || u.expires > Math.max(now.value, Date.now() / 1000))
 export const isValid = (d: Device) =>
-  !d.revoked && (!d.expires || d.expires > Math.max(now.value, Date.now() / 1000))
+  !d.revoked &&
+  (!d.expires || d.expires > Math.max(now.value, Date.now() / 1000)) &&
+  (!d.userId || enabledUser(byId(data.value.users, d.userId)))
+export const userDeviceCount = (id: string) =>
+  data.value.devices.filter((d) => d.userId === id && isValid(d)).length
 export const parseTags = (s: string) => [
   ...new Set(
     s
@@ -283,7 +337,12 @@ export const parseTags = (s: string) => [
       .filter(Boolean),
   ),
 ]
+export function chainReady(c?: Chain) {
+  return !!c && !c.disabled && c.nodes.every((id) => data.value.nodes.some((n) => n.id === id && !n.disabled))
+}
 export function within(sub: Sub, n: ProxyEntry) {
+  if (sub.scope === 'chains')
+    return !!sub.chains?.some((id) => byId(data.value.chains, id)?.nodes.includes(n.id))
   return (
     !sub.excluded.includes(n.id) &&
     (sub.scope === 'all' ||
@@ -292,6 +351,11 @@ export function within(sub: Sub, n: ProxyEntry) {
 }
 export function members(sub: Sub) {
   return data.value.nodes.filter((n) => !n.disabled && within(sub, n))
+}
+export function draftCount(s: Sub) {
+  return s.scope === 'chains'
+    ? s.chains?.filter((id) => chainReady(byId(data.value.chains, id))).length || 0
+    : members(s).length
 }
 export function releases(id: string) {
   return data.value.releases.filter((r) => r.subId === id)
@@ -344,6 +408,14 @@ export async function copy(
     notify(copied ? msg : fallback, !copied)
   }
 }
+// Tell other tabs to re-check their own session without sharing account data.
+export const authChanges = (() => {
+  try {
+    return new BroadcastChannel('nodehub-session')
+  } catch {
+    return null
+  }
+})()
 export async function api<T = any>(op: string, payload?: unknown): Promise<T> {
   const options: RequestInit =
     payload === undefined
@@ -353,6 +425,9 @@ export async function api<T = any>(op: string, payload?: unknown): Promise<T> {
           headers: { 'Content-Type': 'application/json', 'X-NodeHub': '1' },
           body: JSON.stringify(payload),
         }
+  if (session.value.authenticated && session.value.account && op !== 'session') {
+    options.headers = { ...options.headers, 'X-NodeHub-Account': session.value.account }
+  }
   let res: Response
   try {
     res = await fetch('/api/' + op, { ...options, cache: 'no-store', signal: AbortSignal.timeout(35000) })
@@ -368,10 +443,16 @@ export async function api<T = any>(op: string, payload?: unknown): Promise<T> {
     }
     throw new Error(answer.error || '提交失败')
   }
+  if (['login', 'logout', 'setup'].includes(op)) authChanges?.postMessage('changed')
   return answer as T
 }
 function signOutLocal() {
   session.value.authenticated = false
+  session.value.role = ''
+  session.value.account = ''
+  toast.value.text = ''
+  conversionStart.value = null
+  nextNodeFilter.value = ''
   data.value = blank()
   closeDialog()
   promptInfo.value = null
@@ -395,7 +476,7 @@ export async function boot() {
   startError.value = ''
   try {
     session.value = await api<Session>('session')
-    if (session.value.authenticated) await refresh()
+    if (session.value.authenticated && session.value.role !== 'member') await refresh()
   } catch (e) {
     startError.value = (e as Error).message
   } finally {
@@ -413,7 +494,7 @@ export async function logout() {
 export async function readPreview<T>(op: string, payload: Record<string, unknown>) {
   return api<T>(op, { ...payload, rev: dialog.value?.rev || data.value.rev })
 }
-export type Result = { ok: true; id?: string; count?: number; token?: string }
+export type Result = { ok: true; id?: string; count?: number; token?: string; probeToken?: string }
 export async function save(
   op: string,
   payload: Record<string, unknown>,
@@ -427,6 +508,12 @@ export async function save(
   try {
     const answer = await api<Result>(op, { ...payload, rev: prev?.rev || data.value.rev })
     if (prev === dialog.value) closeDialog()
+    if (answer.probeToken)
+      openDialog('probeConfig', '部署探针', {
+        id: String(payload.id),
+        text: answer.probeToken,
+        mode: String(payload.mode || ''),
+      })
     const link = answer.token ? (data.value.publicUrl || location.origin) + '/s/' + answer.token : ''
     if (link) openDialog('link', '设备链接已生成', { text: link, id: answer.id || String(payload.id || '') })
     try {
@@ -450,6 +537,9 @@ export function editNode(id = '') {
 export function editSub(id = '', ids: string[] = []) {
   openDialog('subscription', id ? '编辑订阅' : '新建订阅', { id, ids })
 }
+export function newChainSub(id: string, format: 'full' | 'singbox' = 'full', policyId = 'select') {
+  openDialog('subscription', '新建链路订阅', { ids: [id], mode: 'chains', chainPreset: { format, policyId } })
+}
 export function preview(ids: string[]) {
   openDialog('preview', '预览并发布', { ids })
 }
@@ -463,6 +553,11 @@ export function confirmNodes(
   mode: 'delete' | 'disable' | 'enable' | 'exclude',
   done?: () => void,
 ) {
+  const referenced = data.value.chains.filter((c) => c.nodes.some((id) => ids.includes(id)))
+  if (mode === 'delete' && referenced.length) {
+    notify('请先从链路「' + referenced[0].name + '」移除要删除的节点', true)
+    return
+  }
   const verb = { delete: '删除', disable: '停用', enable: '启用', exclude: '移出订阅' }[mode]
   const who = ids.length === 1 ? '「' + byId(data.value.nodes, ids[0])?.name + '」' : ids.length + ' 个节点'
   const impact =
@@ -471,7 +566,12 @@ export function confirmNodes(
       : '影响订阅草稿：' + affected(ids) + '。'
   confirmAction(
     verb + ' ' + who,
-    impact + '已发布的配置会保留到下一次发布。' + (mode === 'delete' ? '删除后无法从节点库撤销。' : ''),
+    impact +
+      (mode === 'disable' && referenced.length
+        ? '涉及 ' + referenced.length + ' 条链路，停用后将无法重新发布这些链路。'
+        : '') +
+      '已发布的配置会保留到下一次发布。' +
+      (mode === 'delete' ? '删除后无法从节点库撤销。' : ''),
     verb,
     () => save('nodes/batch', { ids, mode, id: current.value }, '节点已' + verb, done),
     mode === 'delete' || mode === 'disable',

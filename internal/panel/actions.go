@@ -21,6 +21,7 @@ type Request struct {
 	Group        catalog.Group        `json:"group"`
 	Server       catalog.Server       `json:"server"`
 	Policy       catalog.Policy       `json:"policy"`
+	Chain        catalog.Chain        `json:"chain"`
 	Sub          catalog.Subscription `json:"sub"`
 	Name         string               `json:"name"`
 	Mode         string               `json:"mode"`
@@ -37,6 +38,9 @@ type Request struct {
 	Include      string               `json:"include"`
 	Exclude      string               `json:"exclude"`
 	Protocol     string               `json:"protocol"`
+	User         UserSpec             `json:"user"`
+	UserID       string               `json:"userId"`
+	Password     string               `json:"password"`
 	sources      []catalog.Source
 }
 type Preview struct {
@@ -66,7 +70,7 @@ func (s *Store) preview(in Request) ([]Preview, error) {
 		if sub == nil {
 			return nil, bad("订阅不存在")
 		}
-		snap, err := catalog.Build(*sub, d.Nodes, d.Policies, false)
+		snap, err := d.build(*sub, false)
 		if err != nil {
 			return nil, bad(sub.Name + " · " + err.Error())
 		}
@@ -74,16 +78,16 @@ func (s *Store) preview(in Request) ([]Preview, error) {
 		if err != nil {
 			return nil, err
 		}
-		p := Preview{ID: id, Name: sub.Name, Format: sub.Format, Count: len(snap.Members), Diff: snap.Compare(prior), Devices: []string{}, Warnings: catalog.FormatWarnings(*sub, d.Nodes)}
+		p := Preview{ID: id, Name: sub.Name, Format: sub.Format, Count: len(snap.Members), Diff: snap.Compare(prior), Devices: []string{}, Warnings: d.warnings(*sub)}
 		if len(in.IDs) == 1 {
-			safe, err := catalog.Build(*sub, d.Nodes, d.Policies, true)
+			safe, err := d.build(*sub, true)
 			if err != nil {
 				return nil, err
 			}
 			p.YAML = safe.Data
 		}
 		for _, dev := range d.Devices {
-			if dev.SubID == id && dev.valid() {
+			if dev.SubID == id && d.allowed(dev) {
 				p.Devices = append(p.Devices, dev.Name)
 			}
 		}
@@ -231,6 +235,13 @@ func (d *Data) batch(in Request) error {
 	}
 	switch in.Mode {
 	case "delete":
+		for _, c := range d.Chains {
+			for _, id := range c.Nodes {
+				if chosen[id] {
+					return bad("请先从链路「" + c.Name + "」移除要删除的节点")
+				}
+			}
+		}
 		d.Nodes = slices.DeleteFunc(d.Nodes, func(n catalog.Node) bool { return chosen[n.ID] })
 		for i := range d.Subs {
 			a := &d.Subs[i]
@@ -239,8 +250,8 @@ func (d *Data) batch(in Request) error {
 		}
 	case "exclude", "include":
 		sub := d.sub(in.ID)
-		if sub == nil {
-			return bad("请先选择订阅")
+		if sub == nil || sub.Scope == "chains" {
+			return bad("请选择普通节点订阅，链路成员请在链式代理中修改")
 		}
 		for _, id := range in.IDs {
 			if in.Mode == "exclude" {
@@ -306,7 +317,16 @@ func (d *Data) saveSub(a catalog.Subscription) (string, error) {
 	if !d.groupsOK(a.Groups) || !d.nodesOK(a.Nodes) || !d.nodesOK(a.Excluded) {
 		return "", bad("节点或分组已变更，请刷新")
 	}
+	if a.Scope != "chains" {
+		a.Chains = nil
+	}
 	switch a.Scope {
+	case "chains":
+		a.Groups, a.Nodes, a.Excluded = []string{}, []string{}, []string{}
+		a.Ordered = false
+		if _, err := d.build(a, true); err != nil {
+			return "", bad(err.Error())
+		}
 	case "all":
 		a.Groups = []string{}
 		a.Nodes = []string{}
@@ -357,7 +377,7 @@ func (d *Data) saveSub(a catalog.Subscription) (string, error) {
 	}
 	return a.ID, nil
 }
-func (d *Data) issue(subID, name string, expires int64) (string, error) {
+func (d *Data) issue(subID, name string, expires int64, userID string) (string, error) {
 	name = strings.TrimSpace(name)
 	if !catalog.ValidLabel(name, 50) {
 		return "", bad("请填写设备名称")
@@ -366,14 +386,26 @@ func (d *Data) issue(subID, name string, expires int64) (string, error) {
 	if a == nil || a.Current == 0 {
 		return "", bad("请先发布订阅")
 	}
-	if expires != 0 && (expires <= time.Now().Unix() || expires > 253402300799) {
-		return "", bad("到期时间必须晚于当前时间")
+	expires, err := d.deviceExpiry(userID, subID, "", expires)
+	if err != nil {
+		return "", err
+	}
+	if userID != "" {
+		// Bound retained history for each self-service account.
+		inactive := 0
+		d.Devices = slices.DeleteFunc(d.Devices, func(v Device) bool {
+			if v.UserID != userID || v.valid() {
+				return false
+			}
+			inactive++
+			return inactive > 5
+		})
 	}
 	if len(d.Devices) >= 1000 {
 		return "", bad("授权记录已到上限，请清理失效记录")
 	}
 	token := newToken()
-	device := Device{catalog.ID(), name, a.ID, digest(token), time.Now().Unix(), expires, false}
+	device := Device{ID: catalog.ID(), Name: name, SubID: a.ID, UserID: userID, Digest: digest(token), Created: time.Now().Unix(), Expires: expires}
 	d.Devices = append([]Device{device}, d.Devices...)
 	d.event("签发链接", a.Name+" · "+name)
 	return token, nil
@@ -407,8 +439,26 @@ func (s *Store) action(op string, in Request) (map[string]any, error) {
 			return e
 		case "convert/issue":
 			return s.issueConversion(d, tx, in, result)
+		case "probes/issue", "probes/rotate", "probes/revoke":
+			return d.probeAction(tx, op, in.ID, result)
 		case "groups/save", "groups/delete", "servers/save", "servers/delete", "policies/save", "policies/delete":
+			if op == "servers/delete" {
+				if err := d.dropProbe(tx, in.ID); err != nil {
+					return err
+				}
+			}
+			if op == "servers/save" {
+				for _, v := range d.Servers {
+					if v.ID == in.Server.ID && v.Host != strings.TrimSpace(in.Server.Host) && slices.ContainsFunc(d.Probes, func(p Probe) bool { return p.ServerID == v.ID }) {
+						return bad("请先停用原主机探针，再更改服务器地址")
+					}
+				}
+			}
 			id, e := d.metadata(op, in)
+			result["id"] = id
+			return e
+		case "chains/save", "chains/delete":
+			id, e := d.changeChain(op, in)
 			result["id"] = id
 			return e
 		case "subs/save":
@@ -444,6 +494,9 @@ func (s *Store) action(op string, in Request) (map[string]any, error) {
 				return bad("订阅不存在")
 			}
 			d.event("删除订阅", a.Name)
+			for i := range d.Users {
+				d.Users[i].Subs = without(d.Users[i].Subs, in.ID)
+			}
 			d.Subs = slices.DeleteFunc(d.Subs, func(v catalog.Subscription) bool { return v.ID == in.ID })
 			d.Devices = slices.DeleteFunc(d.Devices, func(v Device) bool { return v.SubID == in.ID })
 			d.Releases = slices.DeleteFunc(d.Releases, func(v Release) bool { return v.SubID == in.ID })
@@ -484,17 +537,23 @@ func (s *Store) action(op string, in Request) (map[string]any, error) {
 				if e != nil {
 					return e
 				}
-				next, e := catalog.Build(*sub, d.Nodes, d.Policies, false)
+				next, e := d.build(*sub, false)
 				if e != nil || current.Data != next.Data {
 					return bad("「" + sub.Name + "」有未发布的变更，请先在订阅管理中预览并发布，再分享此节点。")
 				}
 			}
-			token, e := d.issue(subID, in.Name, in.Expires)
+			token, e := d.issue(subID, in.Name, in.Expires, "")
 			result["token"] = token
 			result["id"] = subID
 			return e
+		case "users/save":
+			id, e := d.saveUser(in.User, in.Password)
+			result["id"] = id
+			return e
+		case "users/delete":
+			return d.removeUser(in.ID)
 		case "devices/issue":
-			token, e := d.issue(in.ID, in.Name, in.Expires)
+			token, e := d.issue(in.ID, in.Name, in.Expires, in.UserID)
 			result["token"] = token
 			return e
 		case "devices/revoke", "devices/renew", "devices/delete":
@@ -508,16 +567,7 @@ func (s *Store) action(op string, in Request) (map[string]any, error) {
 				dev.Revoked = true
 				d.event("撤销链接", dev.Name)
 			case "devices/renew":
-				if in.Expires != 0 && (in.Expires <= time.Now().Unix() || in.Expires > 253402300799) {
-					return bad("请检查到期时间")
-				}
-				token := newToken()
-				dev.Digest = digest(token)
-				dev.Created = time.Now().Unix()
-				dev.Expires = in.Expires
-				dev.Revoked = false
-				result["token"] = token
-				d.event("重发链接", dev.Name)
+				return d.renew(dev, in.Expires, result)
 			case "devices/delete":
 				if dev.valid() {
 					return bad("请先撤销链接")

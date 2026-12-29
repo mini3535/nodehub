@@ -23,15 +23,33 @@ type throttle struct {
 	start    time.Time
 	attempts int
 }
+type loginSession struct {
+	Expires    time.Time
+	UserID     string // empty for the administrator
+	Generation string
+}
+
+// account identifies the signed-in account, never a credential. The UI sends
+// it back to avoid acting under a different login after another tab switches.
+func (login loginSession) account() string {
+	if login.UserID == "" {
+		return "admin"
+	}
+	return login.UserID
+}
+func (login loginSession) matches(u *User) bool {
+	return u.enabled() && login.UserID == u.ID && login.Generation == u.Generation && time.Now().Before(login.Expires)
+}
+
 type auth struct {
 	mu       sync.Mutex
-	tokens   map[string]time.Time
+	tokens   map[string]loginSession
 	limits   map[string]throttle
 	setupKey string
 }
 
 func newAuth(s *Store) (*auth, error) {
-	a := &auth{tokens: map[string]time.Time{}, limits: map[string]throttle{}}
+	a := &auth{tokens: map[string]loginSession{}, limits: map[string]throttle{}}
 	if s.data.Password == "" && s.opt.RemoteSetup && !s.opt.Demo {
 		key, err := SecretFile(filepath.Join(s.opt.Dir, "setup.key"), true)
 		if err != nil {
@@ -63,21 +81,44 @@ func validPassword(pw string) bool {
 	return utf8.RuneCountInString(pw) >= 12 && len(pw) <= 256 && strings.TrimSpace(pw) != ""
 }
 func newToken() string { return base64.RawURLEncoding.EncodeToString(random32()) }
-func (s *Site) authed(r *http.Request) bool {
+func (s *Site) identity(r *http.Request) (loginSession, bool) {
 	if s.store.opt.Demo {
-		return true
+		return loginSession{}, true
 	}
 	c, err := r.Cookie(sessionName)
 	if err != nil {
-		return false
+		return loginSession{}, false
 	}
 	s.auth.mu.Lock()
-	defer s.auth.mu.Unlock()
-	return time.Now().Before(s.auth.tokens[digest(c.Value)])
+	login := s.auth.tokens[digest(c.Value)]
+	s.auth.mu.Unlock()
+	if !time.Now().Before(login.Expires) {
+		return loginSession{}, false
+	}
+	if login.UserID != "" {
+		d := s.store.read()
+		if !login.matches(d.user(login.UserID)) {
+			return loginSession{}, false
+		}
+	}
+	return login, true
+}
+func (s *Site) authed(r *http.Request) bool {
+	login, ok := s.identity(r)
+	return ok && login.UserID == ""
 }
 func (s *Site) session(w http.ResponseWriter, r *http.Request) {
+	login, ok := s.identity(r)
+	role, account := "", ""
+	if ok {
+		account = login.account()
+		role = "admin"
+		if login.UserID != "" {
+			role = "member"
+		}
+	}
 	d := s.store.read()
-	respond(w, 200, map[string]any{"demo": s.store.opt.Demo, "version": Version, "initialized": s.store.opt.Demo || d.Password != "", "authenticated": s.authed(r), "requiresKey": s.store.opt.RemoteSetup && d.Password == "" && !s.store.opt.Demo})
+	respond(w, 200, map[string]any{"demo": s.store.opt.Demo, "version": Version, "initialized": s.store.opt.Demo || d.Password != "", "authenticated": ok, "role": role, "account": account, "requiresKey": s.store.opt.RemoteSetup && d.Password == "" && !s.store.opt.Demo})
 }
 func (s *Site) setCookie(w http.ResponseWriter, token string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: sessionName, Value: token, Path: "/api/", HttpOnly: true, Secure: s.store.opt.Secure, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
@@ -88,6 +129,7 @@ func (s *Site) authAction(w http.ResponseWriter, r *http.Request, op string) {
 		return
 	}
 	var in struct {
+		Username string `json:"username"`
 		Password string `json:"password"`
 		Current  string `json:"current"`
 		Key      string `json:"key"`
@@ -104,6 +146,11 @@ func (s *Site) authAction(w http.ResponseWriter, r *http.Request, op string) {
 	if c != nil {
 		sessionKey = digest(c.Value)
 	}
+	previous := a.tokens[sessionKey]
+	if expected := r.Header.Get("X-NodeHub-Account"); (op == "logout" || op == "password") && expected != "" && previous.account() != expected {
+		reject(w, 401, "登录账号已切换，请刷新页面")
+		return
+	}
 	if op == "logout" {
 		delete(a.tokens, sessionKey)
 		if sessionKey != "" {
@@ -113,7 +160,8 @@ func (s *Site) authAction(w http.ResponseWriter, r *http.Request, op string) {
 		respond(w, 200, okResponse)
 		return
 	}
-	if op == "password" && !now.Before(a.tokens[sessionKey]) {
+	login := loginSession{Expires: now.Add(ttl)}
+	if op == "password" && !now.Before(previous.Expires) {
 		reject(w, 401, "请先登录")
 		return
 	}
@@ -135,7 +183,34 @@ func (s *Site) authAction(w http.ResponseWriter, r *http.Request, op string) {
 	limit.attempts++
 	a.limits[ip] = limit
 	state := s.store.read()
-	if op == "setup" || op == "password" {
+	if op == "password" && previous.UserID != "" {
+		u := state.user(previous.UserID)
+		if !previous.matches(u) {
+			reject(w, 401, "请重新登录")
+			return
+		}
+		if !passwordOK(u.Password, in.Current) {
+			reject(w, 403, "当前密码不正确")
+			return
+		}
+		if !validPassword(in.Password) {
+			reject(w, 400, "密码至少需要 12 个字符，最多 256 字节")
+			return
+		}
+		login.UserID = u.ID
+		login.Generation = newToken()
+		encoded := passwordHash(in.Password, random32())
+		if err := s.store.write(state.Rev, func(d *Data, _ *sql.Tx) error {
+			changed := d.user(login.UserID)
+			changed.Password = encoded
+			changed.Generation = login.Generation
+			d.event("用户修改密码", changed.Name)
+			return nil
+		}); err != nil {
+			handleErr(w, err)
+			return
+		}
+	} else if op == "setup" || op == "password" {
 		if op == "setup" {
 			if state.Password != "" {
 				reject(w, 409, "管理员已经初始化")
@@ -171,39 +246,71 @@ func (s *Site) authAction(w http.ResponseWriter, r *http.Request, op string) {
 			handleErr(w, err)
 			return
 		}
-		clear(a.tokens)
+		for key, t := range a.tokens {
+			if t.UserID == "" {
+				delete(a.tokens, key)
+			}
+		}
 		s.sources.forgetOwner("")
 		if op == "setup" && a.setupKey != "" {
 			a.setupKey = ""
 			_ = os.Remove(filepath.Join(s.store.opt.Dir, "setup.key"))
 		}
-	} else if op != "login" || !passwordOK(state.Password, in.Password) {
-		reject(w, 401, "管理员密码不正确")
-		return
+	} else {
+		name := strings.TrimSpace(in.Username)
+		encoded := state.Password
+		valid := op == "login" && state.Password != ""
+		if name != "" && !strings.EqualFold(name, "admin") {
+			var user *User
+			for i := range state.Users {
+				if strings.EqualFold(name, state.Users[i].Name) {
+					user = &state.Users[i]
+					break
+				}
+			}
+			if user != nil {
+				encoded = user.Password
+				login.UserID = user.ID
+				login.Generation = user.Generation
+			}
+			valid = valid && user.enabled()
+		}
+		if !passwordOK(encoded, in.Password) || !valid {
+			reject(w, 401, "账号或密码不正确，或账号已停用、到期")
+			return
+		}
 	}
 	delete(a.limits, ip)
 	delete(a.tokens, sessionKey)
 	if sessionKey != "" {
 		s.sources.forgetOwner(sessionKey)
 	}
-	for key, expires := range a.tokens {
-		if !now.Before(expires) {
+	// Keep independent session limits. A member cannot displace the administrator.
+	oldest := ""
+	var earliest time.Time
+	count, maximum := 0, 16
+	if login.UserID != "" {
+		maximum = 4
+	}
+	for key, t := range a.tokens {
+		if !now.Before(t.Expires) || t.UserID != "" && !t.matches(state.user(t.UserID)) {
 			delete(a.tokens, key)
+			continue
+		}
+		if t.UserID != login.UserID {
+			continue
+		}
+		count++
+		if earliest.IsZero() || t.Expires.Before(earliest) {
+			oldest = key
+			earliest = t.Expires
 		}
 	}
-	if len(a.tokens) >= 16 {
-		var oldest string
-		var earliest time.Time
-		for k, t := range a.tokens {
-			if earliest.IsZero() || t.Before(earliest) {
-				earliest = t
-				oldest = k
-			}
-		}
+	if count >= maximum {
 		delete(a.tokens, oldest)
 	}
 	token := newToken()
-	a.tokens[digest(token)] = now.Add(ttl)
+	a.tokens[digest(token)] = login
 	s.setCookie(w, token, int(ttl.Seconds()))
 	respond(w, 200, okResponse)
 }

@@ -1,7 +1,7 @@
 {
   "name": "nodehub-web",
   "private": true,
-  "version": "0.1.7",
+  "version": "0.1.8",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,7 @@
     "build:pages": "../scripts/pages.sh",
     "test:pages": "node tests/pages.mjs",
     "check": "vue-tsc --noEmit",
-    "test:browser": "node tests/browser.mjs",
+    "test:browser": "node tests/browser.mjs && node tests/management.mjs",
     "format": "prettier --write src tests site/BrowserApp.vue site/main.ts site/site.css vite.config.ts index.html"
   },
   "dependencies": {

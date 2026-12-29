@@ -26,6 +26,7 @@ type Subscription struct {
 	Scope    string   `json:"scope"`
 	Groups   []string `json:"groups"`
 	Nodes    []string `json:"nodes"`
+	Chains   []string `json:"chains,omitempty"`
 	Excluded []string `json:"excluded"`
 	PolicyID string   `json:"policyId"`
 	Current  int      `json:"current"`
@@ -198,9 +199,13 @@ func Build(sub Subscription, nodes []Node, policies []Policy, redact bool) (Snap
 		snap.Data, err = buildLinks(selected, sub.Format == "base64", redact)
 		return snap, err
 	case "singbox":
-		snap.Data, err = buildSingBox(selected, names, redact)
+		snap.Data, err = buildSingBox(selected, names, nil, redact)
 		return snap, err
 	}
+	return buildYAML(snap, sub, policies, proxies, names)
+}
+
+func buildYAML(snap Snapshot, sub Subscription, policies []Policy, proxies []map[string]any, names []string) (Snapshot, error) {
 	out := map[string]any{"proxies": proxies}
 	switch sub.Format {
 	case "full":

@@ -64,15 +64,22 @@ func Restore(source, keyFile, destination string, keep bool) error {
 			return fmt.Errorf("版本恢复失败。%w", e)
 		}
 	}
-	err = st.write(st.data.Rev, func(d *Data, _ *sql.Tx) error {
+	err = st.write(st.data.Rev, func(d *Data, tx *sql.Tx) error {
+		d.Probes = nil
+		if _, e := tx.Exec("DELETE FROM probe_samples"); e != nil {
+			return e
+		}
 		if keep {
-			d.event("恢复备份", "已保留原设备授权")
+			d.event("恢复备份", "已保留订阅用户和原设备授权，探针需重新接入")
 		} else {
 			for i := range d.Devices {
 				d.Devices[i].Revoked = true
 				d.Devices[i].Digest = ""
 			}
-			d.event("恢复备份", "已撤销全部旧链接")
+			for i := range d.Users {
+				d.Users[i].Disabled = true
+			}
+			d.event("恢复备份", "已撤销全部旧链接，停用订阅用户，探针需重新接入")
 		}
 		return nil
 	})
@@ -84,6 +91,11 @@ func Restore(source, keyFile, destination string, keep bool) error {
 	}
 	st.db = nil
 	done = true
-	fmt.Println("恢复完成，请使用新的数据目录和原始 -key-file 启动。保留原设备授权：", keep)
+	fmt.Println("恢复完成，请使用新的数据目录和原始 -key-file 启动。探针需要重新接入。")
+	if keep {
+		fmt.Println("已保留备份时的订阅用户状态和设备授权。")
+	} else {
+		fmt.Println("已停用订阅用户并撤销旧设备链接。请在用户与访问中核对权限。")
+	}
 	return nil
 }

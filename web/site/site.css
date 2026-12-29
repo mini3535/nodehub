@@ -190,3 +190,10 @@ main.site-wrap {
     font-size: 20px;
   }
 }
+
+.site-extra p .panel-tour {
+  display: inline;
+  color: var(--accent);
+  font-size: inherit;
+  white-space: nowrap;
+}

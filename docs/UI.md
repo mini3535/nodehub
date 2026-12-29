@@ -29,6 +29,15 @@
 
 [工作台](images/overview.png) · [节点列表](images/nodes.png) · [节点卡片](images/cards.png) · [手机节点管理](images/mobile.png) · [深色主题](images/dark.png)
 
+## 服务器、链路和用户
+
+- 工作台的「探针在线」「可用链路」「有效用户」都可以点击进入对应页面。服务器卡片也能直接进入探针中心。
+- 在「节点管理」勾选 2–6 个已启用节点，点「建链路」，调整顺序。预览选定的格式和策略会带到新订阅草稿。网络可用性需在客户端核对。
+- 「用户与访问」分为订阅用户和设备授权。点用户名旁的设备数量可筛选名下设备。从这里添加设备时只列出此人能用的订阅。
+- 订阅用户通过与管理员相同的登录页进入「我的订阅」，为已授权的订阅生成设备链接。演示模式直接显示管理员界面。
+
+[面板操作指南](PANEL.md) · [链式代理](images/chains.png) · [手机探针中心](images/probes-mobile.png) · [用户与访问](images/users.png) · [我的订阅](images/portal-mobile.png)
+
 ## 设计参考
 
 | 开源实现 | NodeHub 采用的交互思路 |
@@ -36,5 +45,8 @@
 | [IT-Tools 的 FormatTransformer](https://github.com/CorentinTh/it-tools/blob/d505845f918e946ec300af7b36efc107e2f66e9e/src/components/FormatTransformer.vue) | 同屏展示输入和输出，浏览器版在本地更新结果 |
 | [Sub-Store 前端的 PreviewPanel](https://github.com/sub-store-org/Sub-Store-Front-End/blob/e6ddb9352e449336a21244bace262e7ebca461df/src/components/PreviewPanel.vue) | 按客户端选择格式，将检查、复制和下载放到对应结果附近 |
 | [shadcn-vue 的 Sidebar](https://github.com/unovue/shadcn-vue/blob/834601f3d2dc8ac892d6a6966e00f1711051c706/apps/v4/registry/new-york-v4/ui/sidebar/Sidebar.vue) | 电脑可折叠侧栏，手机使用抽屉，保留相同的导航顺序 |
+| [Komari 探针采集](https://github.com/komari-monitor/komari-agent/blob/29c8e7385631a9a206e12b91412ac2097e177c3e/monitoring/monitoring.go) 与 [主机上报](https://github.com/komari-monitor/komari/blob/f96d4ff6d1fa335f0a379e0272979ce3909ce471/database/clients/report.go) | 每台主机单独接入，围绕心跳呈现资源和最近趋势 |
+| [Clash Config Manager 的链路测试](https://github.com/mrlihx/clash-config-manager/blob/d26d6472bf5511e355e364cad1d8713d6ac9edac/internal/config/chain_group_test.go) | 将链路顺序、关联成员和客户端输出分开核对 |
+| [Gitea 的资源访问判断](https://github.com/go-gitea/gitea/blob/79184a52881f0234945855c0b641c824133f63a9/models/perm/access/repo_permission.go) | 按用户和分配的资源确定访问范围，服务端独立检查每次操作 |
 
 上表链接固定到参考时阅读的源文件。组件、样式、标识与空白状态插图在 NodeHub 中独立实现。新界面沿用 Vue、Lucide 和项目内的 CSS，无需额外安装组件库或第三方转换服务。

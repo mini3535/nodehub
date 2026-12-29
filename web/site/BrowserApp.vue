@@ -115,8 +115,18 @@ onUnmounted(() => {
     <section class="site-extra">
       <span class="symbol"><Server /></span>
       <div>
-        <h2>需要长期订阅链接？</h2>
-        <p>在自己的服务器上管理节点、读取远程订阅，并为每台设备生成独立链接。</p>
+        <h2>需要长期订阅和管理面板？</h2>
+        <p>
+          自托管版可管理服务器探针、链式代理和用户授权，为每台设备签发独立链接。
+          <a
+            class="panel-tour"
+            :href="repo + '/blob/main/docs/PANEL.md'"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            查看面板功能
+          </a>
+        </p>
       </div>
       <a
         class="secondary compact"

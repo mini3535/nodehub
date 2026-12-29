@@ -164,12 +164,12 @@ esac
 
     def test_installed_image_identity(self):
         env = self.deployment()
-        for ref in ('nodehub:' + VERSION, 'ghcr.io/mini3535/nodehub:' + VERSION, 'nodehub:0.1.5', 'nodehub:0.1.6'):
+        for ref in ('nodehub:' + VERSION, 'ghcr.io/mini3535/nodehub:' + VERSION, 'nodehub:0.1.5', 'nodehub:0.1.6', 'nodehub:0.1.7', 'ghcr.io/mini3535/nodehub:latest'):
             out = self.install('--upgrade', IMAGE_REF=ref)
             self.assertIn('升级完成', out)
             self.assertIn('正在运行', self.install('--status', IMAGE_REF=ref))
         saved = env.read_bytes()
-        for ref in ('nodehub:9.9.9', 'ghcrXio/mini3535/nodehub:' + VERSION, 'other/nodehub:' + VERSION):
+        for ref in ('nodehub:0.1.999', 'nodehub:0.1.00', 'nodehub:0.2.1', 'nodehub:9.9.9', 'ghcrXio/mini3535/nodehub:' + VERSION, 'other/nodehub:' + VERSION):
             out = self.install('--upgrade', IMAGE_REF=ref, rc=1)
             self.assertIn('不匹配', out)
             self.assertEqual(env.read_bytes(), saved)

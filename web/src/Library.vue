@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import UsersPanel from './Users.vue'
+import { monitor, probeFocus, accessFocus } from './monitor'
 import {
   Plus,
   Layers,
@@ -32,6 +34,10 @@ import {
   Search,
   ArrowRightLeft,
   Import,
+  Network,
+  Gauge,
+  Users,
+  UserRoundPlus,
   Copy,
 } from '@lucide/vue'
 import {
@@ -50,7 +56,10 @@ import {
   byId,
   dateText,
   isValid,
-  members,
+  draftCount,
+  chainReady,
+  enabledUser,
+  userDeviceCount,
   releases,
   liveFormat,
   formats,
@@ -67,6 +76,31 @@ import {
   type Sub,
   type Device,
 } from './ui'
+const accessTab = ref(accessFocus.value)
+if (page.value === 'devices') accessFocus.value = 'devices'
+const owner = ref('')
+const {
+  state: probeState,
+  online,
+  error: probeError,
+} = monitor('', page.value === 'servers' || page.value === 'overview')
+function showDevices(id: string) {
+  accessTab.value = 'devices'
+  resetFilters()
+  owner.value = id
+}
+function newUser() {
+  accessTab.value = 'users'
+  openDialog('user', '新增用户')
+}
+function visitProbe(id: string) {
+  probeFocus.value = id
+  go('probes')
+}
+function visitUsers() {
+  accessFocus.value = 'users'
+  go('devices')
+}
 const originFallback = () => location.origin
 const origin = ref(data.value.publicUrl),
   selected = ref<string[]>([]),
@@ -79,16 +113,30 @@ const descriptions = {
   overview: '查看节点、订阅和设备授权的最新情况',
   servers: '登记已有的服务器，关联节点与主机信息',
   nodes: '',
+  probes: '',
+  chains: '',
   convert: '',
   policies: '为完整配置设置节点选择方式与分流规则',
   subscriptions: '管理发布范围、配置版本与设备分配',
-  devices: '为不同设备单独签发链接，管理到期和撤销',
+  devices: '分配用户订阅，管理设备链接与访问期限',
   settings: '管理访问安全、订阅地址、备份与外观',
 }
 watch(data, (fresh, old) => {
   if (origin.value === old.publicUrl) origin.value = fresh.publicUrl
   selected.value = selected.value.filter((id) => byId(fresh.subs, id))
+  if (owner.value && !byId(fresh.users, owner.value)) owner.value = ''
   if (filter.value && !byId(fresh.subs, filter.value)) filter.value = ''
+})
+const ownerFull = computed(() => {
+  const u = byId(data.value.users, owner.value)
+  return !!u && enabledUser(u) && userDeviceCount(u.id) >= u.limit
+})
+const canAdd = computed(() => {
+  if (!owner.value) return hasPublished.value
+  const u = byId(data.value.users, owner.value)
+  return (
+    !ownerFull.value && enabledUser(u) && data.value.subs.some((s) => s.current && u?.subs.includes(s.id))
+  )
 })
 const activeCount = computed(() => data.value.devices.filter(isValid).length)
 const metrics = computed(() => [
@@ -137,9 +185,10 @@ const subs = computed(() =>
 const deviceRows = computed(() =>
   data.value.devices.filter(
     (d) =>
+      (!owner.value || d.userId === owner.value) &&
       (!filter.value || d.subId === filter.value) &&
       (!status.value || status.value === (isValid(d) ? 'active' : d.revoked ? 'revoked' : 'expired')) &&
-      d.name.toLowerCase().includes(needle.value),
+      [d.name, byId(data.value.users, d.userId || '')?.name].join(' ').toLowerCase().includes(needle.value),
   ),
 )
 const hasPublished = computed(() => data.value.subs.some((s) => s.current))
@@ -148,11 +197,11 @@ watch(subs, (visible) => {
   if (selected.value.length) selected.value = selected.value.filter((id) => byId(visible, id))
 })
 function resetFilters() {
-  query.value = status.value = filter.value = ''
+  owner.value = query.value = status.value = filter.value = ''
 }
 function remove(kind: 'servers' | 'policies' | 'subs', id: string, name: string) {
   const text = {
-    servers: '只移除登记和节点关联，保留节点与远端主机。',
+    servers: '移除服务器登记、探针和监测历史。保留节点与远端主机。',
     policies: '被订阅引用的策略需先解除引用。',
     subs: '该订阅的全部发布历史和设备链接将失效。节点库中的节点会保留。',
   }
@@ -163,6 +212,8 @@ function remove(kind: 'servers' | 'policies' | 'subs', id: string, name: string)
   )
 }
 function scopeText(s: Sub) {
+  if (s.scope === 'chains')
+    return '链路 · ' + s.chains?.map((id) => byId(data.value.chains, id)?.name).join('、')
   return s.scope === 'all'
     ? '全部节点'
     : s.scope === 'groups'
@@ -238,12 +289,16 @@ async function downloadBackup() {
         </button>
       </template>
       <button
-        v-if="page === 'devices' && hasPublished"
-        class="primary"
-        @click="openDialog('device', '签发设备链接', { id: filter || current })"
+        v-if="page === 'devices' && canAdd && accessTab === 'devices'"
+        class="secondary"
+        @click="openDialog('device', '签发设备链接', { id: filter || current, ownerId: owner })"
       >
         <Plus />
         添加设备
+      </button>
+      <button v-if="page === 'devices'" class="primary" @click="newUser">
+        <UserRoundPlus />
+        新增用户
       </button>
       <button v-if="page === 'settings'" class="secondary" @click="openDialog('help', '使用帮助')">
         <BookOpen />
@@ -263,6 +318,26 @@ async function downloadBackup() {
           <b>{{ m.value }}</b>
           <small>{{ m.meta }}</small>
         </div>
+      </button>
+    </div>
+    <div class="panel overview-shortcuts">
+      <button @click="go('probes')">
+        <Gauge />
+        <span>探针在线</span>
+        <strong>{{ probeError ? '获取失败' : online + ' / ' + data.probes.length }}</strong>
+        <ChevronRight />
+      </button>
+      <button @click="go('chains')">
+        <Network />
+        <span>可用链路</span>
+        <strong>{{ data.chains.filter((c) => chainReady(c)).length }} / {{ data.chains.length }}</strong>
+        <ChevronRight />
+      </button>
+      <button @click="visitUsers">
+        <Users />
+        <span>有效用户</span>
+        <strong>{{ data.users.filter((u) => enabledUser(u)).length }} / {{ data.users.length }}</strong>
+        <ChevronRight />
       </button>
     </div>
     <div class="overview-grid">
@@ -358,7 +433,7 @@ async function downloadBackup() {
   <template v-if="page === 'servers'">
     <div class="notice">
       <Info />
-      这里仅登记服务器资产，便于按主机筛选节点。不会登录主机或修改远程服务。
+      登记后可以关联节点或接入探针。面板不会登录主机或修改远程服务。
     </div>
     <div class="tile-grid" v-if="data.servers.length">
       <article class="tile" v-for="s in data.servers" :key="s.id">
@@ -369,6 +444,14 @@ async function downloadBackup() {
             <small>{{ s.host }}</small>
           </div>
         </div>
+        <button class="probe-jump row" @click="visitProbe(s.id)">
+          <Gauge />
+          探针中心
+          <span class="push" :class="probeState(s.id) === '在线' ? 'badge success' : 'badge neutral'">
+            {{ probeState(s.id) }}
+          </span>
+          <ChevronRight />
+        </button>
         <p>{{ s.note || '暂无备注' }}</p>
         <small>关联 {{ data.nodes.filter((n) => n.serverId === s.id).length }} 个节点</small>
         <div class="actions">
@@ -493,9 +576,9 @@ async function downloadBackup() {
             <b>{{ scopeText(s) }}{{ s.excluded.length ? ' · 排除 ' + s.excluded.length : '' }}</b>
           </div>
           <div>
-            <small>草稿 / 已发布节点</small>
+            <small>草稿 / 已发布{{ s.scope === 'chains' ? '链路' : '节点' }}</small>
             <b>
-              {{ members(s).length }} /
+              {{ draftCount(s) }} /
               {{ releases(s.id).find((r) => r.version === s.current)?.count ?? '—' }}
             </b>
           </div>
@@ -554,71 +637,105 @@ async function downloadBackup() {
     </div>
   </template>
   <template v-if="page === 'devices'">
-    <div class="notice">
-      <ShieldCheck />
-      每台设备使用独立链接。链接仅在签发时显示，遗失后可重发。持有链接的人都能下载配置。
+    <div class="access-switch" role="group" aria-label="访问管理方式">
+      <button :aria-pressed="accessTab === 'users'" @click="accessTab = 'users'">
+        <Users />
+        订阅用户
+        <small>{{ data.users.length }}</small>
+      </button>
+      <button :aria-pressed="accessTab === 'devices'" @click="showDevices('')">
+        <Smartphone />
+        设备授权
+        <small>{{ data.devices.length }}</small>
+      </button>
     </div>
-    <div class="collection-filters device-filters" v-if="data.devices.length">
-      <div class="input-wrap">
-        <Search />
-        <input v-model="query" type="search" placeholder="搜索设备名称" aria-label="搜索设备" />
+    <UsersPanel v-if="accessTab === 'users'" @devices="showDevices" />
+    <template v-else>
+      <div v-if="owner" class="row wrap notice">
+        当前用户 · {{ byId(data.users, owner)?.name }}
+        <small v-if="ownerFull">设备已达上限，请先撤销旧链接或调整设备上限。</small>
+        <button class="flat push" @click="resetFilters">查看全部设备</button>
       </div>
-      <select v-model="filter" aria-label="选择订阅">
-        <option value="">全部订阅</option>
-        <option v-for="s in data.subs.filter((s) => s.current)" :key="s.id" :value="s.id">
-          {{ s.name }}
-        </option>
-      </select>
-      <select v-model="status" aria-label="授权状态">
-        <option value="">全部状态</option>
-        <option value="active">有效</option>
-        <option value="revoked">已撤销</option>
-        <option value="expired">已过期</option>
-      </select>
-    </div>
-    <section class="panel device-panel">
-      <div class="block-title wrap" v-if="data.devices.length">
-        <h2>
-          设备授权
-          <small>共 {{ data.devices.length }} 条，{{ activeCount }} 条有效</small>
-        </h2>
-        <button class="flat" v-if="query || status || filter" @click="resetFilters">清除筛选</button>
+      <div class="notice">
+        <ShieldCheck />
+        每台设备使用独立链接。链接仅在签发时显示，遗失后可重发。持有链接的人都能下载配置。
       </div>
-      <div class="device-row" v-for="d in deviceRows" :key="d.id">
-        <span class="symbol"><Smartphone /></span>
-        <div>
-          <strong>{{ d.name }}</strong>
-          <small>{{ byId(data.subs, d.subId)?.name }}</small>
+      <div class="collection-filters device-filters" v-if="data.devices.length">
+        <div class="input-wrap">
+          <Search />
+          <input v-model="query" type="search" placeholder="搜索设备或用户名" aria-label="搜索设备" />
         </div>
-        <span class="badge" :class="isValid(d) ? 'success' : 'neutral'">
-          {{ isValid(d) ? '有效' : d.revoked ? '已撤销' : '已过期' }}
-        </span>
-        <div class="device-time">
-          <small>签发于 {{ dateText(d.created) }}</small>
-          <small>{{ d.expires ? '到期于 ' : '' }}{{ dateText(d.expires) }}</small>
-        </div>
-        <div class="actions">
-          <button class="flat" @click="openDialog('renew', '重发设备链接', { id: d.id })">
-            <RefreshCw />
-            重发
-          </button>
-          <button class="flat red" @click="manageDevice(d)">
-            <ShieldOff />
-            {{ isValid(d) ? '撤销' : '清理' }}
-          </button>
-        </div>
+        <select v-model="filter" aria-label="选择订阅">
+          <option value="">全部订阅</option>
+          <option v-for="s in data.subs.filter((s) => s.current)" :key="s.id" :value="s.id">
+            {{ s.name }}
+          </option>
+        </select>
+        <select v-model="status" aria-label="授权状态">
+          <option value="">全部状态</option>
+          <option value="active">有效</option>
+          <option value="revoked">已撤销</option>
+          <option value="expired">已过期</option>
+        </select>
       </div>
-      <div class="empty plain" v-if="!deviceRows.length">
-        <MonitorSmartphone />
-        <h2>{{ data.devices.length ? '没有匹配的设备' : '暂无设备授权' }}</h2>
-        <p v-if="data.devices.length">请尝试其他设备名称或筛选条件。</p>
-        <p v-else-if="hasPublished">点击「添加设备」，为电脑、手机或路由器签发独立链接。</p>
-        <template v-else>
-          <p>发布一份订阅后，就可以为设备签发链接。</p>
-          <button class="secondary" @click="go('subscriptions')">查看订阅</button>
-        </template>
-      </div>
-    </section>
+      <section class="panel device-panel">
+        <div class="block-title wrap" v-if="data.devices.length">
+          <h2>
+            设备授权
+            <small>共 {{ deviceRows.length }} 条，{{ deviceRows.filter(isValid).length }} 条有效</small>
+          </h2>
+          <button class="flat" v-if="query || status || filter" @click="resetFilters">清除筛选</button>
+        </div>
+        <div class="device-row" v-for="d in deviceRows" :key="d.id">
+          <span class="symbol"><Smartphone /></span>
+          <div>
+            <strong>{{ d.name }}</strong>
+            <small>
+              {{ byId(data.subs, d.subId)?.name }} · {{ byId(data.users, d.userId || '')?.name || '管理员' }}
+            </small>
+          </div>
+          <span class="badge" :class="isValid(d) ? 'success' : 'neutral'">
+            {{ isValid(d) ? '有效' : d.revoked ? '已撤销' : '已过期' }}
+          </span>
+          <div class="device-time">
+            <small>签发于 {{ dateText(d.created) }}</small>
+            <small>{{ d.expires ? '到期于 ' : '' }}{{ dateText(d.expires) }}</small>
+          </div>
+          <div class="actions">
+            <button
+              class="flat"
+              v-if="
+                !d.userId ||
+                (enabledUser(byId(data.users, d.userId)) &&
+                  byId(data.users, d.userId)?.subs.includes(d.subId) &&
+                  (isValid(d) || userDeviceCount(d.userId) < byId(data.users, d.userId)!.limit))
+              "
+              @click="openDialog('renew', '重发设备链接', { id: d.id })"
+            >
+              <RefreshCw />
+              重发
+            </button>
+            <button class="flat red" @click="manageDevice(d)">
+              <ShieldOff />
+              {{ isValid(d) ? '撤销' : '清理' }}
+            </button>
+          </div>
+        </div>
+        <div class="empty plain" v-if="!deviceRows.length">
+          <MonitorSmartphone />
+          <h2>
+            {{ owner ? '该用户暂无匹配设备' : data.devices.length ? '没有匹配的设备' : '暂无设备授权' }}
+          </h2>
+          <p v-if="owner && !canAdd">请确认用户状态，并给用户分配已发布的订阅。</p>
+          <p v-else-if="data.devices.length">请尝试其他设备名称或筛选条件。</p>
+          <p v-else-if="hasPublished">点击「添加设备」，为电脑、手机或路由器签发独立链接。</p>
+          <template v-else>
+            <p>发布一份订阅后，就可以为设备签发链接。</p>
+            <button class="secondary" @click="go('subscriptions')">查看订阅</button>
+          </template>
+        </div>
+      </section>
+    </template>
   </template>
   <template v-if="page === 'settings'">
     <section class="panel access-address">

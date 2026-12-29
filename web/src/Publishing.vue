@@ -20,6 +20,8 @@ import {
   releases,
   liveFormat,
   isValid,
+  enabledUser,
+  userDeviceCount,
   dialogError,
   session,
   formats,
@@ -28,8 +30,13 @@ import {
 const ctx = dialog.value!,
   kind = ctx.kind,
   id = ctx.id
+const userId = ref(ctx.ownerId || '')
 const device = byId(data.value.devices, id),
-  published = computed(() => data.value.subs.filter((s) => s.current > 0)),
+  published = computed(() =>
+    data.value.subs.filter(
+      (s) => s.current > 0 && (!ctx.ownerId || byId(data.value.users, ctx.ownerId)?.subs.includes(s.id)),
+    ),
+  ),
   subId = ref(
     (kind === 'renew' ? device?.subId : byId(published.value, id)?.id) || published.value[0]?.id || '',
   )
@@ -98,7 +105,12 @@ function issue() {
     return
   }
   const op = kind === 'renew' ? 'devices/renew' : kind === 'share' ? 'nodes/share' : 'devices/issue'
-  save(op, { id: kind === 'device' ? subId.value : id, name: label.value, expires: expiry })
+  save(op, {
+    userId: kind === 'device' ? userId.value : '',
+    id: kind === 'device' ? subId.value : id,
+    name: label.value,
+    expires: expiry,
+  })
 }
 </script>
 <template>
@@ -114,7 +126,7 @@ function issue() {
           <div class="row wrap">
             <h3>{{ p.name }}</h3>
             <small>{{ formats[p.format].name }}</small>
-            <small>{{ p.count }} 个节点</small>
+            <small>{{ p.count }} {{ byId(data.subs, p.id)?.scope === 'chains' ? '条链路' : '个节点' }}</small>
             <span class="badge push">{{ p.diff.dirty ? '有变更' : '与线上相同' }}</span>
           </div>
           <div class="row wrap">
@@ -171,7 +183,7 @@ function issue() {
       <div class="history-row" v-for="r in releases(id)" :key="r.version">
         <b>v{{ r.version }}</b>
         <div>
-          <strong>{{ formats[r.format].name }} · {{ r.count }} 个节点</strong>
+          <strong>{{ formats[r.format].name }} · {{ r.count }} {{ r.chains ? '条链路' : '个节点' }}</strong>
           <small>{{ dateText(r.time) }}</small>
         </div>
         <span v-if="r.version === byId(data.subs, id)?.current" class="badge success push">当前版本</span>
@@ -258,7 +270,7 @@ function issue() {
         <Link2 />
         为「{{
           entry?.name
-        }}」签发独立链接。首次分享会发布单节点完整配置，之后复用已发布版本。可在设备与访问中撤销链接。
+        }}」签发独立链接。首次分享会发布单节点完整配置，之后复用已发布版本。可在用户与访问中撤销链接。
       </div>
       <div v-if="kind === 'renew'" class="notice warn">
         <Info />
@@ -266,12 +278,29 @@ function issue() {
       </div>
       <label class="field" v-if="kind === 'device'">
         选择已发布的订阅
-        <select v-model="subId">
+        <select v-model="subId" @change="userId = ctx.ownerId || ''">
           <option v-for="s in published" :key="s.id" :value="s.id">
             {{ s.name }} · {{ formats[liveFormat(s)!]?.name }} · v{{ s.current }}
           </option>
         </select>
         <small v-if="liveFormat(sub) === 'provider'">此订阅只包含节点，需由现有配置引用。</small>
+      </label>
+      <label class="field" v-if="kind === 'device' && data.users.length">
+        归属用户
+        <select v-model="userId" :disabled="!!ctx.ownerId">
+          <option value="">管理员自用</option>
+          <option
+            v-for="u in data.users.filter((u) => enabledUser(u) && u.subs.includes(subId))"
+            :key="u.id"
+            :value="u.id"
+            :disabled="userDeviceCount(u.id) >= u.limit"
+          >
+            {{ u.name }} · {{ userDeviceCount(u.id) }}/{{ u.limit }} 台{{
+              userDeviceCount(u.id) >= u.limit ? '（已达上限）' : ''
+            }}
+          </option>
+        </select>
+        <small>仅显示有该订阅权限的用户。设备到期时间不会超过账号有效期。</small>
       </label>
       <label class="field" v-if="kind !== 'renew'">
         设备名称

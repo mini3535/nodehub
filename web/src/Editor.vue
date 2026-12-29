@@ -16,10 +16,12 @@ import {
   switchSub,
   api,
   refresh,
+  session,
   failure,
   notify,
   go,
-  members,
+  draftCount,
+  chainReady,
   type Sub,
   type Host,
   type Policy,
@@ -60,6 +62,14 @@ const sub = ref<Sub>(
     },
   ),
 )
+if (ctx.mode === 'chains') {
+  sub.value.scope = 'chains'
+  if (ctx.chainPreset) Object.assign(sub.value, ctx.chainPreset)
+  sub.value.chains = ctx.ids.slice()
+  sub.value.nodes = []
+  name.value = (byId(data.value.chains, ctx.ids[0])?.name || '链路') + ' · 订阅'
+}
+sub.value.chains ??= []
 if (!sub.value.policyId) sub.value.policyId = 'select'
 const ids = ref<string[]>(
   kind === 'group' && id
@@ -71,7 +81,7 @@ const list = computed(() =>
     (n.name + ' ' + n.server + ' ' + n.type).toLowerCase().includes(search.value.toLowerCase()),
   ),
 )
-const count = computed(() => members({ ...sub.value, nodes: ids.value }).length)
+const count = computed(() => draftCount({ ...sub.value, nodes: ids.value }))
 const currentPassword = ref(''),
   password = ref(''),
   confirmation = ref('')
@@ -129,8 +139,8 @@ async function submit() {
       try {
         await api('password', { current: currentPassword.value, password: password.value })
         closeDialog()
-        await refresh()
-        notify('管理员密码已更新')
+        if (session.value.role !== 'member') await refresh()
+        notify('登录密码已更新')
       } catch (e) {
         failure(e)
       } finally {
@@ -267,7 +277,13 @@ async function submit() {
           <div class="field">
             配置格式
             <div class="format-options">
-              <label v-for="(item, key) in formats" :key="key" :class="{ picked: sub.format === key }">
+              <label
+                v-for="(item, key) in sub.scope === 'chains'
+                  ? { full: formats.full, singbox: formats.singbox }
+                  : formats"
+                :key="key"
+                :class="{ picked: sub.format === key }"
+              >
                 <input type="radio" :value="key" v-model="sub.format" />
                 <div>
                   {{ item.name }}
@@ -279,10 +295,14 @@ async function submit() {
           <div class="form-grid">
             <label class="field">
               节点范围
-              <select v-model="sub.scope">
+              <select
+                v-model="sub.scope"
+                @change="sub.scope === 'chains' && sub.format !== 'singbox' && (sub.format = 'full')"
+              >
                 <option value="all">全部已启用节点</option>
                 <option value="groups">指定节点组</option>
                 <option value="nodes">指定节点</option>
+                <option value="chains">链式代理</option>
               </select>
             </label>
             <label class="field" v-if="sub.format === 'full'">
@@ -302,7 +322,24 @@ async function submit() {
               <small v-if="!data.groups.length">请先在节点管理中创建分组。</small>
             </div>
           </div>
-          <div class="field" v-if="sub.excluded.length">
+          <div class="field" v-if="sub.scope === 'chains'">
+            选择链路
+            <div class="pick-list" v-if="data.chains.length">
+              <label v-for="c in data.chains" :key="c.id" class="check">
+                <input
+                  type="checkbox"
+                  v-model="sub.chains"
+                  :value="c.id"
+                  :disabled="!chainReady(c) && !sub.chains?.includes(c.id)"
+                />
+                {{ c.name }}
+                <small class="push">{{ chainReady(c) ? c.nodes.length + ' 跳' : '不可用' }}</small>
+              </label>
+            </div>
+            <small v-else>请先到「链式代理」创建一条链路。</small>
+            <small>按勾选顺序显示各条链路的出口，配置含所有中间节点的凭据。</small>
+          </div>
+          <div class="field" v-if="sub.scope !== 'chains' && sub.excluded.length">
             已手动移出的节点
             <div class="choices">
               <button
@@ -338,7 +375,10 @@ async function submit() {
         </div>
         <div v-if="kind === 'subscription'" class="notice">
           <Info />
-          草稿包含 {{ count }} 个已启用节点。保存后需要预览并发布，设备才会收到变更。
+          草稿包含 {{ count }}
+          {{
+            sub.scope === 'chains' ? '条可用链路' : '个已启用节点'
+          }}。保存后需要预览并发布，设备才会收到变更。
         </div>
       </template>
     </div>

@@ -180,7 +180,7 @@ try {
   assert((await check(computer, 2, true)).includes('changed.example.invalid'))
   assert((await check(router, 1)).includes('changed.example.invalid'))
   console.log('✓ two formats, device downloads, isolated drafts and batch publish')
-  await choose('设备与访问')
+  await choose('用户与访问')
   await choose('撤销', page.locator('.device-row').filter({ hasText: '电脑 A' }))
   await choose('撤销链接')
   await text('已撤销', page.locator('.device-row').filter({ hasText: '电脑 A' }))

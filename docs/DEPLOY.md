@@ -1,6 +1,6 @@
 # 在 Linux 服务器上部署 NodeHub
 
-只需要一份客户端配置时，可以打开[浏览器版](https://mini3535.github.io/nodehub/)，粘贴节点或导入本地文件。要保存节点、读取 HTTPS 订阅和给多台设备签发可更新的链接，请按下文部署自托管版。
+只需要一份客户端配置时，可以打开[浏览器版](https://mini3535.github.io/nodehub/)，粘贴节点或导入本地文件。要保存节点、读取 HTTPS 订阅和给多台设备签发可更新的链接，请按下文部署自托管版。安装后可在浏览器里[配置链路、订阅用户和可选 Linux 探针](PANEL.md)。
 
 ## 服务器管理菜单
 
@@ -18,7 +18,7 @@ curl -fsSL --retry 3 https://github.com/mini3535/nodehub/releases/latest/downloa
 | 2 · 免自有域名 HTTPS | 用自己的 [Tailscale](https://tailscale.com/download/linux) 账号授权 Funnel。公网端口可选 443、8443、10000，登录页公开 | `https://设备名.网络名.ts.net:8443/` |
 | 3 · IP + 自选端口 | 限可信网络，HTTP 明文传输。公网长期使用建议选 HTTPS | `http://192.0.2.10:8969/` |
 
-**已有 NodeHub** 可选 `0` 保留入口原地升级，或直接选 `1`、`2`、`3` 更换入口。标准部署沿用原数据卷、账号、节点和设备授权。首次设置在菜单选 `k` 查看一次性密钥，已有管理员用原密码登录。
+**已有 NodeHub** 可选 `0` 保留入口原地升级，或直接选 `1`、`2`、`3` 更换入口。标准部署沿用原数据卷、账号、节点和设备授权。首次设置在菜单选 `k` 查看一次性密钥，已有管理员用 `admin` 和原密码登录。
 
 **下次打开** 直接用浏览器收藏的管理网址，关掉终端后服务继续运行。在服务器输入 `sh ~/nodehub.sh` 可重新打开菜单。选 `s` 查看网址和状态，选 `n` 添加快捷命令 `nh`，若已占用则尝试 `nhub`。菜单还可以看日志、启动、停止或重启。
 
@@ -56,12 +56,12 @@ tailscale funnel status
 
 ## Docker 离线安装包
 
-离线包与在线安装使用同一菜单和相同的系统依赖。将 [双架构 ZIP](https://github.com/mini3535/nodehub/releases/download/v0.1.7/nodehub-v0.1.7-docker.zip) 和 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.7/SHA256SUMS) 下载到同一空目录，可以在联网设备上下载后转到服务器。以下命令适用于 Linux。
+离线包与在线安装使用同一菜单和相同的系统依赖。将 [双架构 ZIP](https://github.com/mini3535/nodehub/releases/download/v0.1.8/nodehub-v0.1.8-docker.zip) 和 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.8/SHA256SUMS) 下载到同一空目录，可以在联网设备上下载后转到服务器。以下命令适用于 Linux。
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-unzip nodehub-v0.1.7-docker.zip
-cd nodehub-v0.1.7-docker
+unzip nodehub-v0.1.8-docker.zip
+cd nodehub-v0.1.8-docker
 sh install.sh
 ```
 
@@ -71,10 +71,10 @@ sh install.sh
 
 ## 用容器仓库镜像安装
 
-[GitHub 容器仓库](https://github.com/mini3535/nodehub/pkgs/container/nodehub) 中的 `ghcr.io/mini3535/nodehub:0.1.7` 支持 Linux AMD64 和 ARM64。在线版 Compose 固定版本，不在服务器上编译。使用新的空目录，在该目录下执行以下命令。
+[GitHub 容器仓库](https://github.com/mini3535/nodehub/pkgs/container/nodehub) 中的 `ghcr.io/mini3535/nodehub:0.1.8` 支持 Linux AMD64 和 ARM64。在线版 Compose 固定版本，不在服务器上编译。使用新的空目录，在该目录下执行以下命令。
 
 ```sh
-curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.7/compose.ghcr.yaml -o compose.yaml
+curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.8/compose.ghcr.yaml -o compose.yaml
 docker compose pull
 docker compose up -d --wait
 docker compose exec nodehub /nodehub -show-setup-key
@@ -90,7 +90,7 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-docker load -i nodehub-v0.1.7-linux-amd64.docker.tar.gz
+docker load -i nodehub-v0.1.8-linux-amd64.docker.tar.gz
 docker compose up -d --wait --no-build --pull never
 docker compose exec nodehub /nodehub -show-setup-key
 ```
@@ -99,8 +99,8 @@ docker compose exec nodehub /nodehub -show-setup-key
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf nodehub-v0.1.7-linux-amd64.tar.gz
-cd nodehub-v0.1.7-linux-amd64
+tar -xzf nodehub-v0.1.8-linux-amd64.tar.gz
+cd nodehub-v0.1.8-linux-amd64
 ```
 
 离线构建镜像运行 `docker compose up -d --build --wait`。包内的 Dockerfile 会复制预编译程序和许可文件。在源码仓库中运行同一命令会联网获取编译工具和依赖。首次启动后用 `docker compose exec nodehub /nodehub -show-setup-key` 读取密钥。
@@ -167,6 +167,12 @@ ssh -N -L 18788:127.0.0.1:8787 user@server.example.org
 
 保持隧道运行，浏览器打开[本机隧道入口](http://127.0.0.1:18788/)。本机 HTTP 隧道管理时保留 `COOKIE_SECURE=false`。
 
+## 订阅用户和探针的入口
+
+管理员和订阅用户使用同一登录网址。订阅用户从「我的订阅」管理授权。请通过 HTTPS 传输账号和设备链接。若用户需要登录，反代需要转发完整面板，不能只开放下载路径。
+
+在目标 Linux 主机上运行可选探针时，需要从该主机访问面板根地址。反代需转发 `POST /api/probes/report`，保留 `Authorization`、`X-NodeHub` 和 `Content-Type`。避免将请求重定向到另一个域名。探针无需额外监听端口，可使用[服务器 Docker 面板或 Linux 程序部署](PANEL.md#接入-linux-探针)。
+
 ## 设备订阅地址
 
 若从客户端可达的 HTTPS 管理域名打开面板，「订阅地址」留空即可使用当前站点。要让管理和下载使用不同域名，可以使用[仅下载的 Caddy 示例](../deploy/Caddyfile)。它只公开 `GET /s/*` 和 `HEAD /s/*`，其他路径返回 404。在「系统设置 → 订阅地址」填写实际的 HTTPS 根地址，再为设备签发链接。此前配置过订阅地址时，切换域名应在此处核对。隧道地址和服务器回环地址无法供其他设备访问。
@@ -179,6 +185,8 @@ ssh -N -L 18788:127.0.0.1:8787 user@server.example.org
 
 在服务器重新运行[管理菜单](#服务器管理菜单)的下载命令。默认项目 `nodehub` 有容器时，安装脚本会从 Docker 查找原清单，即使你在另一个目录执行也会回到原目录。容器已移除时，请将原清单所在目录的绝对路径作为第一个参数传入。升级前建议另行[备份数据库和主密钥](BACKUP.md)。
 
+v0.1.8 会添加独立的采样表和新目录字段，请勿用旧程序写入升级后的数据库。旧设备链接继续有效。
+
 只更新程序时在菜单选 0 或使用 `--upgrade`。要同时修改入口，可直接选 1、2 或 3。命令行也可以分别指定 HTTPS 端口和本机端口。
 
 ```sh
@@ -187,7 +195,7 @@ sh ~/nodehub.sh --upgrade --domain panel.example.org --https-port 8443 --port 89
 
 此时将同机 HTTPS 反代指向 `http://127.0.0.1:8969`。已有 Funnel 的实例选 0 即可沿用入口。切换访问方式前请先关闭原 Funnel。更换浏览器入口后，若订阅也使用旧域名或端口，请核对“系统设置”里的订阅地址，更新客户端链接的主机和端口，保留授权路径。
 
-- 支持 v0.1.1 至 v0.1.7 的标准清单。在线脚本使用 GHCR，离线包使用内置镜像。自定义清单、项目名、挂载或额外环境变量请按下方步骤合并。
+- 支持 v0.1.1 至 v0.1.8 的标准清单。在线脚本使用 GHCR，离线包使用内置镜像。自定义清单、项目名、挂载或额外环境变量请按下方步骤合并。
 - 保留 `nodehub_nodehub-data`、管理员密码、节点和设备链接。容器重建时服务短暂中断，需要重新登录。仅剩带有正确项目标签的数据卷时，可用上面的显式入口命令重建容器。只有清单或网络时，显式指定升级和入口会新建空卷，请先确认数据位置。
 - 拉取成功才会替换配置。原清单和 `.env` 备份在项目目录的 `.nodehub-backup.*` 中。这是配置备份，数据库和主密钥需要单独备份。启动检查失败会还原配置，若原容器正在运行且有原清单，还会尝试启动旧服务。请核对输出中的实际端口和 HTTPS 验证结果。
 - 本机检查成功后，原项目目录中可识别的官方旧版 `install-online.sh` 或 `install.sh` 会先备份，再链接到当前菜单。自定义脚本和已有符号链接保留原样。请保留新脚本或离线包目录。
@@ -199,8 +207,8 @@ sh ~/nodehub.sh --upgrade --domain panel.example.org --https-port 8443 --port 89
 在线镜像用户可下载新版清单进行核对，然后替换原文件。下面假设之前使用的是 `compose.ghcr.yaml`，若实际文件名为 `compose.yaml`，请替换命令中的对应文件名。
 
 ```sh
-cp compose.ghcr.yaml compose.ghcr.yaml.v0.1.2
-curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.7/compose.ghcr.yaml -o compose.ghcr.yaml.new
+cp -n compose.ghcr.yaml compose.ghcr.yaml.before-v0.1.8
+curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.8/compose.ghcr.yaml -o compose.ghcr.yaml.new
 # 核对 .new 文件并合并自定义设置后，再替换旧文件。
 mv compose.ghcr.yaml.new compose.ghcr.yaml
 docker compose -f compose.ghcr.yaml pull
@@ -222,6 +230,7 @@ Docker 项目使用 `NODEHUB_BIND` 和 `NODEHUB_PORT` 控制宿主机发布入�
 | `-secure-cookie` | `COOKIE_SECURE` | 通过 HTTPS 管理时启用 |
 | `-public-url` | `PUBLIC_BASE_URL` | 只用于首次创建数据库，后续在系统设置修改。禁止路径、用户名、查询和片段 |
 | `-healthcheck` | 无 | 向本机服务检查 `/healthz`，成功退出码为 0 |
+| `-probe ./probe.json` | 无 | Linux 独立探针模式，仅运行资源采集和上报，需单独使用 |
 | `-version` | 无 | 打印版本并退出 |
 
 ## 常见问题
