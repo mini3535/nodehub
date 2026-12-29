@@ -67,10 +67,7 @@
   margin-top: 5px;
   font-size: 14px;
 }
-.tile-grid,
-.settings-grid,
-.metrics,
-.overview-grid {
+.tile-grid {
   display: grid;
   gap: 18px;
   align-items: stretch;
@@ -88,15 +85,11 @@
 }
 .panel,
 .tile-grid,
-.notice,
-.settings-grid,
-.metrics {
+.notice {
   margin-bottom: 18px;
 }
 .stack > .panel,
-.stack > .notice,
-.settings-grid .panel,
-.overview-grid .panel {
+.stack > .notice {
   margin: 0;
 }
 .tile {
@@ -136,16 +129,6 @@
 .tile .row > div {
   min-width: 0;
 }
-.settings-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.settings-grid .badge {
-  align-self: flex-start;
-}
-.settings-grid .panel > div:last-child,
-.settings-grid .panel > span:last-child {
-  margin-top: auto;
-}
 .block-title {
   justify-content: space-between;
   margin-bottom: 16px;
@@ -161,46 +144,6 @@
 }
 .block-title .flat {
   color: var(--accent);
-}
-.metrics {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin-bottom: 22px;
-}
-.metric {
-  white-space: normal;
-  text-align: left;
-}
-.metric:hover {
-  border-color: var(--primary);
-  transform: translateY(-2px);
-}
-.metric .row:first-child > svg {
-  color: var(--faint);
-  width: 17px;
-}
-.metric:nth-child(2) .symbol {
-  background: color-mix(in srgb, #8c73e8 11%, var(--paper));
-  color: #8c73e8;
-}
-.metric:nth-child(3) .symbol {
-  background: var(--greenbg);
-  color: var(--good);
-}
-.metric:nth-child(4) .symbol {
-  background: color-mix(in srgb, #4986d2 12%, var(--paper));
-  color: #4986d2;
-}
-.metric b {
-  font-size: 28px;
-  letter-spacing: -0.02em;
-}
-.metric .row {
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.overview-grid {
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  align-items: start;
 }
 .event {
   display: grid;
@@ -228,7 +171,6 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.wide-row,
 .history-row,
 .device-row {
   display: flex;
@@ -241,12 +183,6 @@
   text-align: left;
   color: var(--text);
   white-space: normal;
-}
-.wide-row > svg {
-  color: var(--muted);
-}
-.wide-row:hover {
-  color: var(--primary);
 }
 .history-row > b {
   background: var(--soft);
@@ -289,32 +225,6 @@
 .badge.neutral {
   background: var(--surface);
   color: var(--muted);
-}
-.sub-card .row {
-  gap: 10px;
-}
-.sub-info {
-  display: grid;
-  grid-template-columns: 1.45fr 1fr 1fr 0.8fr;
-  gap: 16px;
-  padding: 15px 0;
-}
-.sub-info > div {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-.sub-info b {
-  font-size: 14px;
-  font-weight: 500;
-}
-.sub-card > .actions {
-  border-top: 1px solid var(--line);
-  padding-top: 13px;
-}
-.sub-list {
-  gap: 14px;
 }
 .notice,
 .error {
@@ -618,27 +528,17 @@ dialog .toast {
   }
 }
 @media (max-width: 1130px) {
-  .tile-grid,
-  .metrics {
+  .tile-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .device-row {
     gap: 12px;
-  }
-  .overview-grid {
-    grid-template-columns: 1fr;
-  }
-  .metrics .row:first-child {
-    flex-wrap: nowrap;
   }
   .event {
     grid-template-columns: 7px minmax(4.1em, auto) 1fr auto;
   }
 }
 @media (max-width: 760px) {
-  .settings-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .device-row {
     display: grid;
     grid-template-columns: 38px minmax(0, 1fr) auto;
@@ -657,22 +557,9 @@ dialog .toast {
     padding: 0 2px;
     height: 28px;
   }
-  .sub-info {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .panel,
   .tile {
     padding: 19px;
-  }
-  .sub-card .actions {
-    gap: 5px;
-  }
-  .sub-card .flat {
-    padding: 0 7px;
-  }
-  .sub-card .secondary,
-  .sub-card .primary {
-    padding: 0 10px;
   }
   .page-head {
     gap: 12px;
@@ -680,39 +567,11 @@ dialog .toast {
   .page-head p {
     font-size: 13px;
   }
-  .metrics .row {
-    gap: 8px;
-  }
 }
 @media (max-width: 620px) {
   .tile-grid {
     grid-template-columns: 1fr;
     gap: 13px;
-  }
-  .metrics {
-    gap: 10px;
-    margin-bottom: 12px;
-  }
-  .metric {
-    padding: 15px 12px;
-    gap: 12px;
-    font-size: 13px;
-  }
-  .metric .row:first-child > svg {
-    display: none;
-  }
-  .metric .row {
-    gap: 6px;
-  }
-  .metric .symbol {
-    width: 30px;
-    height: 30px;
-  }
-  .metric b {
-    font-size: 22px;
-  }
-  .metric small {
-    font-size: 11px;
   }
   .event {
     grid-template-columns: 7px 1fr auto;
@@ -732,25 +591,6 @@ dialog .toast {
   }
   .panel {
     padding: 16px;
-  }
-  .sub-card .row {
-    gap: 7px;
-  }
-  .sub-card h2 {
-    font-size: 16px;
-  }
-  .sub-card .badge {
-    font-size: 11px;
-  }
-  .sub-card .row .flat {
-    margin-left: 0 !important;
-  }
-  .sub-info {
-    gap: 14px;
-    padding: 16px 0;
-  }
-  .sub-info b {
-    font-size: 13px;
   }
   .block-title select {
     max-width: 130px;
@@ -794,9 +634,6 @@ dialog .toast {
   .gate .brand {
     font-size: 21px;
   }
-  .list .node-foot button {
-    min-width: 22px;
-  }
   .stack {
     gap: 15px;
   }
@@ -811,9 +648,6 @@ dialog .toast {
   }
 }
 @media (max-width: 380px) {
-  .metric .row:first-child .symbol {
-    display: none;
-  }
   .format-options {
     grid-template-columns: 1fr;
   }
@@ -842,16 +676,6 @@ dialog .toast {
 .device-filters {
   grid-template-columns: minmax(0, 1fr) minmax(150px, 23%) minmax(132px, 16%);
   margin-bottom: 14px;
-}
-.sub-card {
-  padding: 17px 21px;
-}
-.sub-card.chosen {
-  border-color: var(--primary);
-}
-.sub-card > .row .flat:disabled {
-  opacity: 1;
-  color: var(--muted);
 }
 .sub-list .selection {
   margin: 0;
@@ -891,39 +715,6 @@ dialog .toast {
 .breakdown-legend b {
   font-weight: 650;
 }
-.access-address {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 22px;
-  flex-wrap: wrap;
-  padding-block: 19px;
-}
-.access-address h2 {
-  margin-bottom: 5px;
-}
-.access-address div {
-  min-width: 0;
-}
-.access-address a {
-  overflow-wrap: anywhere;
-  text-decoration: none;
-}
-.access-address a:hover {
-  text-decoration: underline;
-}
-.settings-grid .panel {
-  gap: 15px;
-}
-.sub-card .row h2 {
-  min-width: 0;
-}
-.sub-card > .row .badge {
-  max-width: 100%;
-  height: auto;
-  min-height: 24px;
-  overflow-wrap: anywhere;
-}
 .block-title {
   min-width: 0;
 }
@@ -938,22 +729,6 @@ dialog .toast {
   box-shadow: var(--focus);
 }
 @media (max-width: 780px) {
-  .library-heading {
-    gap: 9px;
-  }
-  .library-heading p {
-    display: none;
-  }
-  .library-heading .primary,
-  .library-heading .secondary {
-    padding-inline: 12px;
-    font-size: 13px;
-    gap: 6px;
-    height: 38px;
-  }
-  .sub-card {
-    padding: 15px;
-  }
   .collection-filters {
     gap: 9px;
     grid-template-columns: minmax(0, 1fr) 112px;
@@ -971,26 +746,11 @@ dialog .toast {
   .collection-filters select {
     padding-inline: 8px;
   }
-  .overview-grid {
-    gap: 13px;
-  }
-  .access-address {
-    padding: 16px;
-  }
   .breakdown-legend {
     gap: 4px 7px;
   }
   .device-row .actions .flat {
     min-height: 34px;
-  }
-  .sub-card .actions.wrap {
-    gap: 6px;
-  }
-  .sub-card > .row .flat {
-    margin-left: auto !important;
-  }
-  .sub-card .row h2 {
-    font-size: 16px;
   }
   .sub-list .selection .actions {
     flex-wrap: wrap;
@@ -1027,22 +787,6 @@ dialog .toast {
   .access-fields input::placeholder {
     font-size: 13px;
   }
-  .metrics .row:nth-child(2) {
-    align-items: baseline;
-  }
-  .library-heading .actions {
-    gap: 7px;
-  }
-  .sub-card .actions .primary,
-  .sub-card .actions .secondary {
-    min-height: 38px;
-  }
-  .sub-card .actions .flat {
-    min-height: 36px;
-  }
-  .sub-card .actions > .red {
-    margin-left: auto !important;
-  }
   .heading-subscriptions .actions button,
   .heading-overview .actions button {
     font-size: 12px;
@@ -1055,31 +799,13 @@ dialog .toast {
     width: 100%;
     justify-content: space-between;
   }
-  .sub-card .sub-info {
-    gap: 10px 14px;
-    padding: 12px 0 15px;
-  }
-  .sub-info > div {
-    gap: 3px;
-  }
 }
 @media (max-width: 390px) {
   .heading-subscriptions .secondary svg,
   .heading-overview .secondary svg {
     display: none;
   }
-  .library-heading h1 {
-    font-size: 20px;
-  }
   .heading-subscriptions .primary svg {
     display: none;
-  }
-  .sub-card .actions > .flat {
-    padding-inline: 4px;
-    gap: 4px;
-    font-size: 12px;
-  }
-  .collection-filters:not(.device-filters) {
-    grid-template-columns: minmax(0, 1fr) 94px;
   }
 }

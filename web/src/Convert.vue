@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import PreviewPane from './PreviewPane.vue'
-import EmptyOutput from './EmptyOutput.vue'
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, nextTick } from 'vue'
+import PageHeader from './PageHeader.vue'
+import {
+  computed,
+  onActivated,
+  onDeactivated,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+  nextTick,
+} from 'vue'
 import {
   FileUp,
   Trash2,
@@ -14,13 +24,12 @@ import {
   Download,
   Link2,
   TriangleAlert,
-  FileCode2,
+  CircleHelp,
   RefreshCw,
   ArrowUp,
-  ArrowDownToLine,
+  Plus,
   CircleCheck,
   FileText,
-  CornerDownLeft,
   LockKeyhole,
   ListFilter,
   Search,
@@ -30,6 +39,8 @@ import {
 import {
   api as panelAPI,
   data,
+  preference,
+  remember,
   busy,
   session,
   notify,
@@ -38,6 +49,8 @@ import {
   openDialog,
   refresh,
   switchSub,
+  deliverLink,
+  issuing,
   conversionStart,
   formats,
   protocols,
@@ -116,8 +129,8 @@ const clients: Target[] = [
   },
 ]
 const localNotes: Record<string, string> = {
-  full: '完整 YAML 包含节点、策略组和分流规则，可直接导入客户端。',
-  provider: '仅输出节点列表，需在已有配置中通过 proxy-providers 引用。',
+  full: '完整 YAML，下载后可直接导入客户端。',
+  provider: '只包含节点，须在已有配置中引用，不能直接导入。',
   singbox: '生成 sing-box JSON，包含节点选择器和本机混合代理端口 2080。',
   base64: '将编码后的分享链接保存为文本文件，请确认目标客户端支持对应格式。',
   links: '每个节点一行，可直接复制到支持对应协议的客户端。',
@@ -152,17 +165,22 @@ if (initial && initial.ids.length > ids.value.length)
 const input = ref<HTMLInputElement>(),
   search = ref(''),
   group = ref(''),
-  clientKey = ref('mihomo'),
+  clientKey = ref(clients.find((c) => c.key === preference('nh-client'))?.key || 'mihomo'),
   template = ref('select'),
   rename = ref(true),
   include = ref(''),
   exclude = ref(''),
   protocol = ref('')
-const delivery = ref<'file' | 'link'>('file'),
+const delivery = ref<'file' | 'link'>(initial?.delivery || 'file'),
   label = ref(''),
   device = ref(''),
   ttl = ref(0),
   advanced = ref(false),
+  showCode = ref(false),
+  foldedCode = ref(false),
+  moreLink = ref(false),
+  expandedHelp = ref(false),
+  sent = ref(''),
   error = ref(''),
   pending = ref(''),
   ticket = ref(''),
@@ -175,6 +193,7 @@ const delivery = ref<'file' | 'link'>('file'),
   summary = ref<HTMLElement>(),
   editor = ref<HTMLTextAreaElement>(),
   autoBusy = ref(false)
+watch(clientKey, (key) => remember('nh-client', key))
 const subscription = computed(() => !local && delivery.value === 'link')
 const lineCount = computed(() => (text.value.trim() ? text.value.trimEnd().split('\n').length : 0))
 const activeFilters = computed(() => [include.value, exclude.value, protocol.value].filter(Boolean).length)
@@ -182,6 +201,10 @@ const shortcut = /Mac|iPad|iPhone/.test(navigator.platform) ? '⌘' : 'Ctrl'
 function jumpTo(element?: HTMLElement) {
   if (!element) return
   element.focus({ preventScroll: true })
+  const bounds = element.getBoundingClientRect()
+  const header = document.querySelector('.topbar')?.getBoundingClientRect().height || 0
+  const tabs = document.querySelector('.mobile-tabs')?.getBoundingClientRect().height || 0
+  if (bounds.top >= header && bounds.top + Math.min(240, bounds.height) <= window.innerHeight - tabs) return
   element.scrollIntoView({
     block: 'start',
     behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
@@ -201,6 +224,7 @@ const format = computed<Format>(() =>
   client.value.format === 'full' && template.value === 'provider' ? 'provider' : client.value.format,
 )
 const output = computed(() => formats[format.value])
+const expiryText = computed(() => (ttl.value ? ttl.value + ' 天' : '长期有效'))
 const targetName = computed(() => client.value.title.split(' / ')[0])
 const defaultName = computed(() => {
   const name = targetName.value + ' · 自建订阅'
@@ -249,7 +273,7 @@ const remote = computed(() => {
   })
   return result
 })
-const waiting = computed(() => Boolean(pending.value || busy.value))
+const waiting = computed(() => Boolean(pending.value || busy.value || issuing.value))
 const missing = computed(() => (source.value === 'library' ? !ids.value.length : !text.value.trim()))
 const needsRead = computed(() => remote.value.length > 0 && !ticket.value)
 const blocked = computed(
@@ -269,6 +293,8 @@ const issues = computed(
 function rowLocation(r: ImportItem) {
   return (r.sourceLine ? '来源第 ' + r.sourceLine + ' 行 · ' : '') + '第 ' + r.line + ' 行'
 }
+const rowLimit = ref(100)
+const visibleRows = computed(() => preview.value?.rows.slice(0, rowLimit.value) ?? [])
 const firstError = computed(() => preview.value?.rows.find((r) => r.status === 'error'))
 // Encoded subscriptions, remote files and pipe-separated links have their own
 // line numbers. Only offer a jump for a one-to-one source line mapping.
@@ -355,13 +381,17 @@ async function previewLocal(): Promise<void> {
   await autoTask
 }
 function showReport(report: Report) {
+  rowLimit.value = 100
+  foldedCode.value = false
   preview.value = report
-  details.value = Boolean(report.invalid || resolveNames.value)
+  details.value = Boolean(resolveNames.value)
   if (summary.value) summary.value.scrollTop = 0
 }
 function invalidate() {
   revision++
   reviewed = false
+  showCode.value = false
+  foldedCode.value = false
   if (local) {
     window.clearTimeout(autoTimer)
     autoTimer = window.setTimeout(previewLocal, 320)
@@ -376,7 +406,38 @@ function forget() {
   ticket.value = ''
   if (key) void api('convert/forget', { ticket: key }).catch(() => {})
 }
-let active = true
+let active = true,
+  visit = 0
+// Keep typed drafts in this tab only. Remote content and its ticket are dropped on navigation.
+onActivated(() => {
+  active = true
+  // Changing the destination from a shortcut keeps the same unsaved draft.
+  const request = conversionStart.value
+  if (request) {
+    delivery.value = request.delivery
+    conversionStart.value = null
+  }
+})
+onDeactivated(() => {
+  active = false
+  visit++
+  if (ticket.value) {
+    forget()
+    invalidate()
+  }
+})
+watch(data, (next, prev) => {
+  if (next.rev !== prev.rev) invalidate()
+  if (sent.value && !next.subs.some((s) => s.id === sent.value && s.current)) sent.value = ''
+  if (ids.value.length) {
+    const enabled = new Set(next.nodes.filter((n) => !n.disabled).map((n) => n.id))
+    const kept = ids.value.filter((id) => enabled.has(id))
+    if (kept.length !== ids.value.length) ids.value = kept
+  }
+  if (group.value && !next.groups.some((g) => g.id === group.value)) group.value = ''
+  if (template.value !== 'provider' && !next.policies.some((p) => p.id === template.value))
+    template.value = 'select'
+})
 onMounted(() => {
   if (initial?.ids.length && ids.value.length) void operate('preview', true)
 })
@@ -394,20 +455,11 @@ watch(
   { flush: 'sync' },
 )
 watch(
-  [
-    source,
-    raw,
-    ids,
-    clientKey,
-    template,
-    rename,
-    resolveNames,
-    include,
-    exclude,
-    protocol,
-    () => data.value.rev,
-  ],
-  invalidate,
+  [source, raw, ids, clientKey, template, rename, resolveNames, include, exclude, protocol],
+  () => {
+    sent.value = ''
+    invalidate()
+  },
   { flush: 'sync' },
 )
 function resolveConflicts() {
@@ -446,6 +498,8 @@ function clear() {
   device.value = ''
   ttl.value = 0
   advanced.value = false
+  showCode.value = false
+  moreLink.value = false
   delivery.value = 'file'
   invalidate()
   void nextTick(() => editor.value?.focus())
@@ -458,8 +512,11 @@ async function readFile(file?: File) {
     return
   }
   pending.value = 'file'
+  const origin = visit
   try {
-    raw.value = await file.text()
+    const result = await file.text()
+    if (!active || origin !== visit) return
+    raw.value = result
     error.value = ''
   } catch {
     notify('文件读取失败，当前输入未替换。也可打开文件后粘贴内容。', true)
@@ -497,14 +554,17 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
     (local && (needsRead.value || action === 'reload'))
   )
     return
-  const rev = data.value.rev
+  const rev = data.value.rev,
+    owner = session.value,
+    origin = visit
+  const current = () => active && origin === visit && data.value.rev === rev && session.value === owner
   pending.value = action
   error.value = ''
   window.clearTimeout(autoTimer)
   try {
     // A download started during automatic conversion joins the existing job.
     if (autoTask) await autoTask
-    if (!active || data.value.rev !== rev) return
+    if (!current()) return
     if (action === 'reload') {
       forget()
       invalidate()
@@ -516,19 +576,23 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
         text: text.value,
         indices: remote.value.map((item) => item.line),
       })
-      ticket.value = result.ticket
-      if (!active) {
-        forget()
+      if (!current()) {
+        if (owner === session.value && owner.authenticated)
+          void api('convert/forget', { ticket: result.ticket }).catch(() => {})
         return
       }
+      ticket.value = result.ticket
     }
     if (!preview.value || (!local && action === 'preview') || action === 'reload') {
       const report = await api<Report>('convert/preview', payload())
-      if (!active || data.value.rev !== rev) return
+      if (!current()) return
       showReport(report)
       if (!report.count) return
     }
-    if (action === 'preview' || action === 'reload') reviewed = !automatic
+    if (action === 'preview' || action === 'reload') {
+      reviewed = !automatic
+      showCode.value = true
+    }
     if (
       !preview.value ||
       action === 'preview' ||
@@ -554,22 +618,29 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
       return
     }
     if (action === 'issue') {
-      if (preview.value.blocked) {
-        error.value = preview.value.blocked
-        return
+      if (preview.value.blocked || issuing.value || sent.value) return
+      const issuedFormat = format.value
+      const base = data.value.publicUrl || location.origin
+      issuing.value = true
+      let answer: Result
+      try {
+        answer = await api<Result>('convert/issue', {
+          ...payload(),
+          name: device.value.trim() || client.value.device,
+          expires: ttl.value ? Math.floor(Date.now() / 1000) + ttl.value * 86400 : 0,
+        })
+      } finally {
+        issuing.value = false
       }
-      const answer = await api<Result>('convert/issue', {
-        ...payload(),
-        name: device.value.trim() || client.value.device,
-        expires: ttl.value ? Math.floor(Date.now() / 1000) + ttl.value * 86400 : 0,
-      })
+      if (session.value !== owner || !owner.authenticated || owner.role === 'member') return
       if (!answer.token || !answer.id) throw new Error('未能生成订阅链接')
-      const link = (data.value.publicUrl || location.origin) + '/s/' + answer.token
+      const link = base + '/s/' + answer.token
       switchSub(answer.id)
-      openDialog('link', '订阅链接已生成', { id: answer.id, text: link, mode: format.value })
+      deliverLink(answer.id, link, issuedFormat)
+      sent.value = answer.id
       label.value = device.value = ''
+      moreLink.value = false
       ttl.value = 0
-      delivery.value = 'file'
       try {
         await refresh()
       } catch {
@@ -578,7 +649,7 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
       return
     }
     const report = await api<Report>('convert/export', payload())
-    if (!active || data.value.rev !== rev) return
+    if (!current()) return
     if (action === 'copy')
       await copy(
         report.data,
@@ -591,10 +662,14 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
       a.href = href
       a.download = report.filename
       a.click()
+      notify('已请求下载 ' + report.filename + '，请在客户端导入')
       window.setTimeout(() => URL.revokeObjectURL(href), 10000)
     }
   } catch (e) {
+    if (session.value !== owner || (!local && !owner.authenticated)) return
+    if (!current() && action !== 'issue') return
     error.value = e instanceof Error ? e.message : '转换失败，请检查输入'
+    if (!active && action === 'issue') notify(error.value, true)
     if (error.value.includes('已过期')) {
       forget()
       preview.value = undefined
@@ -602,54 +677,74 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
   } finally {
     pending.value = ''
     await nextTick()
-    if (!active || !panel.value) return
-    if (action === 'preview' || action === 'reload' || conversionError.value || preview.value?.blocked) {
+    if (!current() || !panel.value || automatic) return
+    if (
+      action === 'preview' ||
+      action === 'reload' ||
+      conversionError.value ||
+      (subscription.value && preview.value?.blocked)
+    ) {
       if (summary.value) summary.value.scrollTop = 0
-      const rect = panel.value.getBoundingClientRect()
-      if (rect.top > window.innerHeight * 0.4 || rect.top < 0) jumpTo(panel.value)
+      if (
+        panel.value.getBoundingClientRect().top > window.innerHeight * 0.68 ||
+        innerWidth < 800 ||
+        conversionError.value
+      )
+        jumpTo(panel.value)
+      else panel.value?.focus({ preventScroll: true })
     }
   }
 }
+function handlePreview() {
+  if (preview.value?.data && !conversionError.value && !subscription.value) {
+    showCode.value = true
+    foldedCode.value = false
+    reviewed = true
+    void nextTick(() => jumpTo(panel.value))
+    return
+  }
+  void operate('preview')
+}
 </script>
 <template>
-  <div class="converter" :class="{ standalone: local }">
-    <div class="page-head">
-      <div>
-        <h1>{{ local ? '节点转换' : '订阅转换' }}</h1>
-        <p class="muted">
-          {{
-            local
-              ? '将自建节点转换为 Clash、OpenClash 或 sing-box 等客户端可用的配置。'
-              : '将节点或已有订阅转成客户端配置，也可以为设备签发订阅链接。'
-          }}
-        </p>
-      </div>
+  <div class="converter" :class="{ standalone: local, linking: subscription }">
+    <div class="site-title" v-if="local">
+      <h1>节点转换</h1>
+      <span class="privacy-note">
+        <ShieldCheck />
+        本地转换，数据不上传
+      </span>
+    </div>
+    <PageHeader v-else>
       <div class="privacy-note">
         <ShieldCheck />
         {{
-          local
-            ? '浏览器本地转换，数据不上传'
-            : session.demo
-              ? '本机演示，请使用虚构节点'
-              : '仅由当前实例处理'
+          session.demo
+            ? subscription
+              ? '演示仅限本机，请用虚构节点'
+              : '演示请用虚构节点'
+            : '仅由当前实例处理'
         }}
       </div>
-    </div>
+      <button
+        class="flat guide-action"
+        @click="openDialog('help', '使用帮助')"
+        aria-label="使用帮助"
+        title="使用帮助"
+      >
+        <CircleHelp />
+        <span>使用帮助</span>
+      </button>
+    </PageHeader>
     <fieldset class="convert-grid" :disabled="waiting" @keydown.enter="previewShortcut" aria-label="转换工具">
-      <section ref="inputPanel" tabindex="-1" class="panel source-card" aria-labelledby="input-title">
+      <section ref="inputPanel" tabindex="-1" class="source-card" aria-labelledby="input-title">
         <div class="convert-heading">
-          <h2 id="input-title">
-            <ArrowDownToLine />
-            输入节点
-          </h2>
+          <h2 id="input-title">输入节点</h2>
           <div v-if="!local" class="switcher" role="group" aria-label="节点来源">
             <button :aria-pressed="source === 'paste'" @click="source = 'paste'">粘贴链接</button>
             <button :aria-pressed="source === 'library'" @click="source = 'library'">节点库</button>
           </div>
-          <button v-else class="flat example" @click="useSample">
-            <FlaskConical />
-            试用示例
-          </button>
+          <span v-else class="muted local-input">支持链接和配置文件</span>
         </div>
         <div class="input-body">
           <template v-if="source === 'paste'">
@@ -665,8 +760,8 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
                 :aria-label="local ? '节点链接或配置' : '订阅地址或节点链接'"
                 :placeholder="
                   local
-                    ? '在这里粘贴节点链接，每行一个，或拖入配置文件。\n\n支持 Base64、Mihomo YAML 和 sing-box JSON。'
-                    : '粘贴节点链接或 HTTPS 订阅地址，每行一个。\n\n也可拖入文件，支持 Base64、Mihomo YAML 和 sing-box JSON。'
+                    ? '粘贴节点链接，每行一个。\n也可以拖入配置文件。'
+                    : '粘贴节点链接或 HTTPS 订阅地址，每行一个。\n也可以拖入配置文件。'
                 "
                 @dragover.prevent
                 @drop.prevent="readFile($event.dataTransfer?.files?.[0])"
@@ -683,20 +778,14 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
                   accept=".txt,.yaml,.yml,.conf,.json"
                   @change="readFile(input?.files?.[0])"
                 />
-                <button v-if="!local" class="flat example" @click="useSample">
+                <button class="flat example" @click="useSample">
                   <FlaskConical />
                   试用示例
                 </button>
                 <small class="push" v-if="isDemoInput">虚构示例</small>
                 <small class="push" v-else-if="lineCount">{{ lineCount.toLocaleString('zh-CN') }} 行</small>
-                <small class="push limit" v-else>最大 2 MiB</small>
-                <button
-                  class="flat erase"
-                  :disabled="!raw"
-                  @click="clear"
-                  aria-label="清空"
-                  title="清空输入与筛选"
-                >
+                <small class="push limit" v-else>2 MiB 以内</small>
+                <button class="flat erase" v-if="raw" @click="clear" aria-label="清空" title="清空输入与筛选">
                   <Trash2 />
                   <span>清空</span>
                 </button>
@@ -757,128 +846,56 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
               </button>
             </div>
           </div>
-          <div class="target-fields">
-            <label class="field">
-              目标客户端
-              <select v-model="clientKey" aria-label="目标客户端">
-                <optgroup label="Mihomo 客户端">
-                  <option v-for="c in clients.filter((c) => c.format === 'full')" :key="c.key" :value="c.key">
-                    {{ c.title }}
-                  </option>
-                </optgroup>
-                <optgroup label="其他客户端和格式">
-                  <option v-for="c in clients.filter((c) => c.format !== 'full')" :key="c.key" :value="c.key">
-                    {{ c.title }}
-                  </option>
-                </optgroup>
-              </select>
-            </label>
-            <label v-if="client.format === 'full'" class="field">
-              转换模板
-              <select v-model="template" aria-label="转换模板">
-                <optgroup label="完整配置">
-                  <option v-for="p in data.policies" :key="p.id" :value="p.id">
-                    {{ p.name }}{{ p.id === 'select' ? ' · 默认' : '' }}
-                  </option>
-                </optgroup>
-                <option value="provider">仅节点 Provider</option>
-              </select>
-            </label>
-
-            <div v-else class="field">
-              输出格式
-              <div class="read-format">{{ output.name }} · {{ output.extension }}</div>
-            </div>
-          </div>
-          <div class="target-note">
-            <Info />
-            <div>
-              {{ !subscription || format === 'provider' ? localNotes[format] : client.note }}
-              <span v-if="format === 'full' && policy?.mode !== 'select'">
-                客户端会按需每 300 秒向 www.gstatic.com 检查可用性。
-              </span>
-            </div>
-          </div>
-          <div class="extra-settings">
-            <button class="advanced-toggle" :aria-expanded="advanced" @click="advanced = !advanced">
-              <SlidersHorizontal />
-              高级设置
-              <small>
-                {{
-                  activeFilters
-                    ? activeFilters + ' 项筛选'
-                    : !rename && source === 'paste'
-                      ? '同名报错'
-                      : source === 'paste'
-                        ? '筛选与重命名'
-                        : '节点筛选'
-                }}
-              </small>
-              <ChevronDown class="push" />
-            </button>
-            <div v-if="advanced" class="advanced-fields">
-              <label class="field">
-                名称包含
-                <input v-model="include" maxlength="64" placeholder="例如 东京" />
-              </label>
-              <label class="field">
-                名称排除
-                <input v-model="exclude" maxlength="64" placeholder="例如 备用" />
-              </label>
-              <label class="field">
-                节点协议
-                <select v-model="protocol">
-                  <option value="">全部协议</option>
-                  <option v-for="(v, k) in protocols" :key="k" :value="k">{{ v }}</option>
-                </select>
-              </label>
-              <label v-if="source === 'paste'" class="field">
-                同名节点
-                <select v-model="rename">
-                  <option :value="true">自动重命名</option>
-                  <option :value="false">标为错误</option>
-                </select>
-              </label>
-              <button v-if="activeFilters || !rename" class="flat" @click="resetFilters">重置筛选</button>
-            </div>
-          </div>
         </div>
-        <div class="convert-actions">
-          <button v-if="!local && needsRead" class="primary" :disabled="missing" @click="operate('preview')">
-            <Download />
-            读取并预览
+        <div class="input-tail">
+          <button class="advanced-toggle" :aria-expanded="advanced" @click="advanced = !advanced">
+            <SlidersHorizontal />
+            高级设置
+            <span v-if="activeFilters || (!rename && source === 'paste')">
+              {{ activeFilters ? activeFilters + ' 项筛选' : '同名报错' }}
+            </span>
+            <ChevronDown />
           </button>
-          <button
-            v-else
-            :class="preview?.count && !conversionError ? 'secondary preview-ready' : 'primary'"
-            :disabled="missing || (local && needsRead)"
-            @click="operate('preview')"
-            :aria-label="subscription ? '检查节点' : '预览配置'"
-          >
-            <LoaderCircle v-if="pending === 'preview'" class="spin" />
-            <Eye v-else />
-            {{ subscription ? '检查节点' : '预览配置' }}
-            <kbd aria-hidden="true">
-              {{ shortcut }}
-              <CornerDownLeft />
-            </kbd>
+          <button class="formats-toggle" :aria-expanded="expandedHelp" @click="expandedHelp = !expandedHelp">
+            支持哪些格式？
           </button>
+        </div>
+        <div class="format-help" v-if="expandedHelp">
+          <p>
+            {{ Object.values(protocols).join('、') }}。支持 Base64、Mihomo YAML 和 sing-box JSON，文件最大 2
+            MiB，每次最多转换 3,000 个节点。
+          </p>
+          <p v-if="local">加载后可离线使用。远程订阅请先另存为文件。</p>
+        </div>
+        <div v-if="advanced" class="advanced-fields">
+          <label class="field">
+            名称包含
+            <input v-model="include" maxlength="64" placeholder="例如 东京" />
+          </label>
+          <label class="field">
+            名称排除
+            <input v-model="exclude" maxlength="64" placeholder="例如 备用" />
+          </label>
+          <label class="field">
+            节点协议
+            <select v-model="protocol">
+              <option value="">全部协议</option>
+              <option v-for="(v, k) in protocols" :key="k" :value="k">{{ v }}</option>
+            </select>
+          </label>
+          <label v-if="source === 'paste'" class="field">
+            同名节点
+            <select v-model="rename">
+              <option :value="true">自动重命名</option>
+              <option :value="false">标为错误</option>
+            </select>
+          </label>
+          <button v-if="activeFilters || !rename" class="flat" @click="resetFilters">重置筛选</button>
         </div>
       </section>
-
-      <section
-        ref="panel"
-        tabindex="-1"
-        class="panel results"
-        aria-labelledby="output-title"
-        :aria-busy="autoBusy || !!pending"
-      >
+      <section class="delivery" aria-labelledby="output-title">
         <div class="convert-heading">
-          <h2 id="output-title">
-            <FileCode2 />
-            转换结果
-            <span v-if="local" class="format-tag">{{ output.extension }}</span>
-          </h2>
+          <h2 id="output-title">{{ local ? '客户端配置' : '输出方式' }}</h2>
           <div v-if="!local" class="switcher" role="group" aria-label="输出方式">
             <button :aria-pressed="!subscription" @click="delivery = 'file'">
               <FileText />
@@ -889,72 +906,65 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
               订阅链接
             </button>
           </div>
-          <span v-else class="muted redacted">
-            <LockKeyhole />
-            脱敏预览
+          <span v-else class="format-tag">{{ output.extension }}</span>
+        </div>
+        <div class="target-fields">
+          <label class="field">
+            客户端
+            <select v-model="clientKey" aria-label="目标客户端">
+              <optgroup label="Mihomo 客户端">
+                <option v-for="c in clients.filter((c) => c.format === 'full')" :key="c.key" :value="c.key">
+                  {{ c.title }}
+                </option>
+              </optgroup>
+              <optgroup label="其他客户端和格式">
+                <option v-for="c in clients.filter((c) => c.format !== 'full')" :key="c.key" :value="c.key">
+                  {{ c.title }}
+                </option>
+              </optgroup>
+            </select>
+          </label>
+          <label v-if="client.format === 'full'" class="field">
+            转换模板
+            <select v-model="template" aria-label="转换模板">
+              <optgroup label="完整配置">
+                <option v-for="p in data.policies" :key="p.id" :value="p.id">
+                  {{ p.name }}{{ p.id === 'select' ? '（推荐）' : '' }}
+                </option>
+              </optgroup>
+              <option value="provider">仅节点 Provider</option>
+            </select>
+          </label>
+
+          <div v-else class="field">
+            输出格式
+            <div class="read-format">{{ output.name }} · {{ output.extension }}</div>
+          </div>
+        </div>
+        <div class="target-note" v-if="!subscription || format !== 'full' || policy?.mode !== 'select'">
+          <span>{{ !subscription || format === 'provider' ? localNotes[format] : client.note }}</span>
+          <span v-if="format === 'full' && policy?.mode !== 'select'">
+            客户端会每 300 秒向 www.gstatic.com 检查可用性。
           </span>
         </div>
-        <div class="result-body">
-          <div class="summary" ref="summary" v-if="conversionError || preview">
-            <div v-if="conversionError" role="alert" class="error">
-              <TriangleAlert />
-              <span>{{ conversionError }}</span>
-              <button v-if="errorLine" class="locate push" @click="locateError">定位输入</button>
-            </div>
-            <template v-if="preview">
-              <div class="row wrap report-count" role="status">
-                <span class="badge" :class="preview.count ? 'success' : 'neutral'">
-                  <CircleCheck v-if="preview.count" />
-                  有效 {{ preview.count }}
-                </span>
-                <span class="badge neutral" v-if="preview.duplicates">去重 {{ preview.duplicates }}</span>
-                <span class="badge neutral" v-if="preview.filtered">筛除 {{ preview.filtered }}</span>
-                <span class="badge invalid" v-if="preview.invalid">错误 {{ preview.invalid }}</span>
-                <button
-                  class="flat push"
-                  v-if="preview.rows.length"
-                  :aria-expanded="details"
-                  @click="details = !details"
-                >
-                  <ListFilter />
-                  解析明细
-                  <span v-if="issues.length">({{ issues.length }} 条需留意)</span>
-                  <ChevronDown />
-                </button>
-              </div>
-              <div class="notice warn" v-for="w in preview.warnings" :key="w">
-                <Info />
-                {{ w }}
-              </div>
-              <div v-if="subscription && preview.blocked" class="notice warn">
-                <TriangleAlert />
-                <div>
-                  {{ preview.blocked }} 可以切换到配置文件下载或复制。
-                  <button v-if="preview.canResolve" class="flat on" @click="resolveConflicts">
-                    自动处理名称并重新预览
-                  </button>
-                </div>
-              </div>
-              <label v-if="resolveNames" class="check">
-                <input v-model="resolveNames" type="checkbox" />
-                使用节点库中的名称，为重名的新节点添加序号
-              </label>
-              <div v-if="details" class="pick-list">
-                <div class="import-row" v-for="r in preview.rows" :key="r.index">
-                  <small>{{ rowLocation(r) }}</small>
-                  <span v-if="r.type" class="protocol" :class="r.type">{{ protocols[r.type] }}</span>
-                  <strong>{{ r.name }}</strong>
-                  <small class="push" :class="{ red: r.status === 'error' }">{{ r.message }}</small>
-                </div>
-              </div>
-              <label v-if="preview.invalid && preview.count" class="check">
-                <input v-model="skip" type="checkbox" />
-                跳过 {{ preview.invalid }} 条错误，只转换 {{ preview.count }} 个有效节点
-              </label>
-            </template>
-          </div>
-          <template v-if="subscription">
-            <div class="subscription-meta">
+        <template v-if="subscription">
+          <div v-if="!sent" class="subscription-meta">
+            <button
+              class="link-preferences"
+              :aria-expanded="moreLink"
+              aria-label="设置名称和有效期"
+              @click="moreLink = !moreLink"
+            >
+              <span>
+                <strong>{{ label.trim() || defaultName }}</strong>
+                <small>{{ device.trim() || client.device }} · {{ expiryText }}</small>
+              </span>
+              <span>
+                {{ moreLink ? '收起' : '修改' }}
+                <ChevronDown />
+              </span>
+            </button>
+            <template v-if="moreLink">
               <label class="field">
                 订阅名称
                 <input v-model="label" :placeholder="defaultName" maxlength="60" />
@@ -964,8 +974,8 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
                 <input v-model="device" :placeholder="client.device" maxlength="50" />
               </label>
               <label class="field">
-                链接有效期
-                <select v-model="ttl">
+                有效期
+                <select v-model="ttl" aria-label="链接有效期">
                   <option :value="0">长期有效</option>
                   <option :value="1">1 天</option>
                   <option :value="7">7 天</option>
@@ -973,55 +983,66 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
                   <option :value="90">90 天</option>
                 </select>
               </label>
-            </div>
-
-            <div class="issue-info">
-              <strong>{{ targetName }} · {{ output.name }} · {{ output.extension }}</strong>
-              <p v-if="preview?.count && !preview.blocked">
-                生成时新增 {{ preview.new }} 个节点，复用 {{ preview.count - preview.new }} 个节点。
-              </p>
-              <p>生成时保存节点并发布新订阅。链接只显示一次，可单独撤销。</p>
-              <p v-if="remote.length">只保存本次读取的节点，不保留上游地址。</p>
-              <p v-if="session.demo">演示链接仅限本机，重启后失效。</p>
-            </div>
-          </template>
-          <PreviewPane
-            v-else-if="preview?.data"
-            :title="format === 'base64' ? '编码前的链接' : preview.filename"
-            :redacted="preview.data"
-            :local="local"
-          />
-          <div v-else-if="!conversionError" class="awaiting-output">
-            <template v-if="autoBusy || pending">
-              <LoaderCircle class="spin" />
-              <strong>正在转换…</strong>
-            </template>
-            <template v-else>
-              <EmptyOutput />
-              <h3>{{ missing ? '等待输入节点' : needsRead ? '等待导入订阅内容' : '准备转换' }}</h3>
-              <p>
-                {{
-                  local
-                    ? needsRead
-                      ? '请将下载好的订阅文件拖入输入框。'
-                      : '输入后，这里会自动显示脱敏配置。'
-                    : needsRead
-                      ? '确认来源后，点击「读取并预览」。'
-                      : '点击「预览配置」，在这里检查转换结果。'
-                }}
-              </p>
             </template>
           </div>
-        </div>
+          <div class="issue-info" id="link-safety" v-if="!sent">
+            <p>
+              {{
+                preview?.count && !preview.blocked
+                  ? '新增 ' + preview.new + ' 个、复用 ' + (preview.count - preview.new) + ' 个节点并发布。'
+                  : '保存节点并发布新订阅。'
+              }}链接仅显示一次，持有人可下载完整配置。
+            </p>
+            <p v-if="remote.length">只保存本次读取的节点，不保留上游地址。</p>
+          </div>
+          <div class="issue-info" v-else role="status">
+            已发布「{{
+              data.subs.find((s) => s.id === sent)?.name || '新订阅'
+            }}」。要在另一台设备使用，可为它单独生成链接。
+          </div>
+        </template>
         <div class="output-footer">
-          <div class="output-safety">
+          <div v-if="!subscription" class="output-safety">
             <LockKeyhole />
-            {{ subscription ? '链接持有者可下载完整配置。' : '预览已隐藏凭据，复制和下载包含完整凭据。' }}
+            预览已脱敏，下载和复制含完整凭据。
           </div>
           <div class="convert-actions">
             <button
-              v-if="subscription"
-              class="primary"
+              v-if="!local && needsRead && !(subscription && sent)"
+              class="primary read-first"
+              :disabled="missing"
+              @click="operate('preview')"
+            >
+              <LoaderCircle v-if="pending === 'preview'" class="spin" />
+              <Download v-else />
+              读取并预览
+            </button>
+            <button
+              v-else-if="!subscription || !sent"
+              class="flat preview-btn"
+              :disabled="missing || (local && needsRead)"
+              @click="handlePreview"
+              :title="(subscription ? '检查节点' : '预览配置') + ' (' + shortcut + ' + Enter)'"
+              :aria-label="subscription ? '检查节点' : '预览配置'"
+            >
+              <LoaderCircle v-if="pending === 'preview'" class="spin" />
+              <Eye v-else />
+              <span>{{ subscription ? '检查节点' : '预览配置' }}</span>
+            </button>
+            <button v-if="subscription && sent" class="flat preview-btn" @click="sent = ''">另建订阅</button>
+            <button
+              v-if="subscription && sent"
+              class="primary export-primary"
+              :disabled="!data.subs.some((s) => s.id === sent && s.current)"
+              @click="openDialog('device', '签发设备链接', { id: sent })"
+            >
+              <Plus />
+              添加其他设备
+            </button>
+            <button
+              v-else-if="subscription"
+              class="primary export-primary"
+              aria-describedby="link-safety"
               :disabled="blocked || Boolean(preview?.blocked)"
               @click="operate('issue')"
             >
@@ -1030,27 +1051,117 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
               生成订阅链接
             </button>
             <template v-else>
-              <button class="secondary" :disabled="blocked" @click="operate('copy')">
+              <button
+                class="secondary copy-action"
+                :disabled="blocked"
+                aria-label="复制配置"
+                title="复制配置"
+                @click="operate('copy')"
+              >
                 <Copy />
-                复制配置
+                <span>
+                  复制
+                  <span class="copy-suffix">配置</span>
+                </span>
               </button>
-              <button class="primary" :disabled="blocked" @click="operate('download')">
-                <Download />
+              <button class="primary export-primary" :disabled="blocked" @click="operate('download')">
+                <LoaderCircle v-if="pending === 'download'" class="spin" />
+                <Download v-else />
                 下载配置
               </button>
             </template>
           </div>
         </div>
       </section>
+      <section
+        ref="panel"
+        tabindex="-1"
+        class="results"
+        :class="{ populated: preview || conversionError || autoBusy }"
+        aria-label="转换结果"
+        :aria-busy="autoBusy || !!pending"
+      >
+        <div v-if="autoBusy && !preview" class="row converting" role="status">
+          <LoaderCircle class="spin" />
+          本地转换中…
+        </div>
+        <div class="summary" ref="summary" v-if="conversionError || preview">
+          <div v-if="conversionError" role="alert" class="error">
+            <TriangleAlert />
+            <span>{{ conversionError }}</span>
+            <button v-if="errorLine" class="locate push" @click="locateError">定位输入</button>
+          </div>
+          <template v-if="preview">
+            <div class="row wrap report-count" role="status">
+              <span class="badge" :class="preview.count ? 'success' : 'neutral'">
+                <CircleCheck v-if="preview.count" />
+                有效 {{ preview.count }}
+              </span>
+              <span class="badge neutral" v-if="preview.duplicates">去重 {{ preview.duplicates }}</span>
+              <span class="badge neutral" v-if="preview.filtered">筛除 {{ preview.filtered }}</span>
+              <span class="badge invalid" v-if="preview.invalid">错误 {{ preview.invalid }}</span>
+              <button
+                class="flat push"
+                v-if="preview.rows.length"
+                :aria-expanded="details"
+                @click="details = !details"
+              >
+                <ListFilter />
+                解析明细
+                <span v-if="issues.length">({{ issues.length }} 条需留意)</span>
+                <ChevronDown />
+              </button>
+            </div>
+            <div class="notice warn" v-for="w in preview.warnings" :key="w">
+              <Info />
+              {{ w }}
+            </div>
+            <div v-if="subscription && preview.blocked" class="notice warn">
+              <TriangleAlert />
+              <div>
+                {{ preview.blocked }} 可以切换到配置文件下载或复制。
+                <button v-if="preview.canResolve" class="flat on" @click="resolveConflicts">
+                  自动处理名称并重新预览
+                </button>
+              </div>
+            </div>
+            <label v-if="resolveNames" class="check">
+              <input v-model="resolveNames" type="checkbox" />
+              使用节点库中的名称，为重名的新节点添加序号
+            </label>
+            <div v-if="details" class="pick-list">
+              <div class="import-row" v-for="r in visibleRows" :key="r.index">
+                <small>{{ rowLocation(r) }}</small>
+                <span v-if="r.type" class="protocol" :class="r.type">{{ protocols[r.type] }}</span>
+                <strong>{{ r.name }}</strong>
+                <small class="push" :class="{ red: r.status === 'error' }">{{ r.message }}</small>
+              </div>
+              <button
+                v-if="visibleRows.length < preview.rows.length"
+                class="flat on"
+                @click="rowLimit += 100"
+              >
+                继续显示明细（剩余 {{ preview.rows.length - visibleRows.length }} 条）
+              </button>
+            </div>
+            <label v-if="preview.invalid && preview.count" class="check">
+              <input v-model="skip" type="checkbox" />
+              跳过 {{ preview.invalid }} 条错误，只转换 {{ preview.count }} 个有效节点
+            </label>
+          </template>
+        </div>
+        <template v-if="!subscription && preview?.data && (local || showCode)">
+          <PreviewPane
+            v-model:folded="foldedCode"
+            :title="format === 'base64' ? '编码前的链接' : preview.filename"
+            :redacted="preview.data"
+          />
+        </template>
+        <button v-if="preview || conversionError" class="flat back-input" @click="backToInput">
+          <ArrowUp />
+          返回输入
+        </button>
+      </section>
     </fieldset>
-    <button class="flat back-input" @click="backToInput">
-      <ArrowUp />
-      返回输入
-    </button>
-    <div class="supported">
-      <span>支持协议</span>
-      <span v-for="name in protocols" :key="name">{{ name }}</span>
-      <small class="push">每次最多转换 3,000 个节点</small>
-    </div>
   </div>
 </template>

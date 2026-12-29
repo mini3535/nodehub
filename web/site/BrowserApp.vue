@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { Moon, Sun, BookOpen, LoaderCircle, Server, ArrowUpRight, GitBranch } from '@lucide/vue'
+import { Moon, Sun, BookOpen, LoaderCircle, ArrowUpRight, GitBranch } from '@lucide/vue'
 import { version } from '../package.json'
 import { data, theme, setTheme, promptInfo } from '../src/ui'
 import Convert from '../src/Convert.vue'
@@ -112,35 +112,17 @@ onUnmounted(() => {
       <LoaderCircle class="spin" />
       正在加载本地转换模块…
     </div>
-    <section class="site-extra">
-      <span class="symbol"><Server /></span>
-      <div>
-        <h2>需要长期订阅和管理面板？</h2>
-        <p>
-          自托管版可管理服务器探针、链式代理和用户授权，为每台设备签发独立链接。
-          <a
-            class="panel-tour"
-            :href="repo + '/blob/main/docs/PANEL.md'"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            查看面板功能
-          </a>
-        </p>
-      </div>
-      <a
-        class="secondary compact"
-        :href="repo + '/releases/latest'"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        下载自托管版
+    <div class="self-host-row">
+      <span>需要长期订阅和节点管理？</span>
+      <a :href="repo + '/releases/latest'" target="_blank" rel="noopener noreferrer">
+        获取自托管版
         <ArrowUpRight />
       </a>
-    </section>
+    </div>
     <footer>
       <span>NodeHub v{{ version }}</span>
       <a :href="repo" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a :href="repo + '/blob/main/docs/PANEL.md'" target="_blank" rel="noopener noreferrer">面板功能</a>
       <a href="./LICENSE">Apache-2.0</a>
       <a href="./THIRD_PARTY_NOTICES.txt">第三方声明</a>
     </footer>

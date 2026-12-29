@@ -1,5 +1,5 @@
 .site-wrap {
-  max-width: 1250px;
+  max-width: 1180px;
   margin-inline: auto;
   padding-inline: var(--gutter);
 }
@@ -7,94 +7,81 @@
   background: var(--paper);
   border-bottom: 1px solid var(--line);
 }
-.site-head .brand {
-  height: var(--head);
-  padding: 0;
-  gap: 9px;
-  font-size: 22px;
-}
 .site-head nav {
-  gap: 22px;
+  gap: 16px;
+}
+.site-head .brand {
+  height: 54px;
+  padding: 0;
+  gap: 8px;
+  font-size: 20px;
 }
 .site-head a,
-.site-mode,
-.site-extra a {
+.self-host-row a {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  min-height: 40px;
   text-decoration: none;
   color: var(--text);
   font-size: 13px;
   font-weight: 500;
 }
 .site-head a:hover,
-.site-extra a:hover {
+.self-host-row a:hover {
   color: var(--accent);
 }
 .site-head a svg,
-.site-extra a svg {
-  width: 16px;
-  height: 16px;
+.self-host-row a svg {
+  width: 15px;
+  height: 15px;
 }
 .site-mode {
-  margin-left: -12px;
+  margin-left: -9px;
   font-weight: 550;
   color: var(--muted);
   background: var(--surface);
-  font-size: 12px;
-  border-radius: 6px;
-  padding: 3px 8px;
-}
-.site-head button {
-  margin-inline: -5px;
+  font-size: 11px;
+  border-radius: 5px;
+  padding: 3px 7px;
+  white-space: nowrap;
 }
 main.site-wrap {
-  padding-block: 32px 18px;
+  padding-block: 22px 16px;
 }
-.standalone .page-head h1 {
-  font-size: 27px;
+.standalone .site-title h1 {
+  font-size: 22px;
 }
-.site-extra {
+.self-host-row {
+  max-width: 1100px;
+  margin: 13px auto 0;
+  padding: 4px 0;
   display: flex;
+  gap: 8px 12px;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
-  padding: 20px 0;
-  margin: 25px 0 16px;
-  border-top: 1px solid var(--border);
-}
-.site-extra h2 {
-  font-size: 15px;
-  line-height: 1.55;
-}
-.site-extra .symbol {
-  width: 42px;
-  height: 42px;
-  border-radius: 11px;
-}
-.site-extra .symbol svg {
-  width: 21px;
-  height: 21px;
-}
-.site-extra p {
+  justify-content: center;
   color: var(--muted);
   font-size: 13px;
-  margin-top: 4px;
 }
-.site-extra a {
-  margin-left: auto;
+.self-host-row a {
+  color: var(--accent);
+}
+.self-host-row a:hover {
+  text-decoration: underline;
 }
 .engine {
   display: grid;
   justify-items: center;
   gap: 13px;
-  min-height: 360px;
+  min-height: 300px;
   align-content: center;
   text-align: center;
   color: var(--muted);
 }
 .engine svg {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   color: var(--primary);
 }
 .site-wrap footer {
@@ -102,63 +89,31 @@ main.site-wrap {
   align-items: center;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 16px;
+  gap: 0 14px;
   color: var(--muted);
   font-size: 12px;
 }
 .site-wrap footer a {
   color: inherit;
   text-decoration: none;
+  line-height: 2.5;
 }
 .site-wrap footer a:hover {
   color: var(--accent);
   text-decoration: underline;
 }
-@media (max-height: 780px) {
-  main.site-wrap {
-    padding-top: 20px;
-  }
-  .site-extra {
-    margin-block: 16px 4px;
-    padding: 14px 0;
-  }
-}
-@media (max-width: 800px) {
-  main.site-wrap {
-    padding-top: 20px;
-  }
-  .standalone .page-head h1 {
-    font-size: 22px;
-  }
-  .site-extra {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 8px 12px;
-    padding: 17px 0;
-    margin-block: 18px 5px;
-  }
-  .site-extra .symbol {
-    width: 34px;
-    height: 34px;
-    align-self: start;
-  }
-  .site-extra a {
-    grid-column: 2;
-    justify-self: start;
-    margin-left: 0;
-  }
-}
 @media (max-width: 620px) {
   .site-head nav {
-    gap: 12px;
+    gap: 10px;
   }
   .site-head .brand {
-    font-size: 19px;
+    font-size: 18px;
     gap: 6px;
+    height: 48px;
   }
   .site-head .brand img {
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
   }
   .site-head .site-source {
     display: none;
@@ -167,33 +122,22 @@ main.site-wrap {
     margin-left: auto;
   }
   .site-mode {
-    font-size: 11px;
-    margin-left: -5px;
-    padding: 3px 6px;
+    margin-left: -4px;
+    padding: 3px 5px;
+  }
+  .standalone .site-title h1 {
+    font-size: 19px;
   }
   .site-wrap footer {
-    gap: 9px;
+    gap: 0 9px;
     font-size: 11px;
   }
-  .site-extra p {
-    font-size: 12px;
-  }
   main.site-wrap {
-    padding-top: 16px;
+    padding-top: 12px;
   }
 }
 @media (max-width: 375px) {
   .site-head .site-guide svg {
     display: none;
   }
-  .standalone .page-head h1 {
-    font-size: 20px;
-  }
-}
-
-.site-extra p .panel-tour {
-  display: inline;
-  color: var(--accent);
-  font-size: inherit;
-  white-space: nowrap;
 }

@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, shallowRef } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 
 export type Kind = 'vless' | 'vmess' | 'trojan' | 'anytls' | 'ss' | 'socks5' | 'hysteria2' | 'tuic'
 export type ProxyEntry = {
@@ -188,12 +188,14 @@ export function browseProtocol(protocol: Kind) {
   nextNodeFilter.value = protocol
   go('nodes')
 }
-export const conversionStart = shallowRef<{ ids: string[]; text: string } | null>(null)
-export function startConversion(ids: string[] = [], text = '') {
-  conversionStart.value = { ids: ids.slice(), text }
+export const conversionStart = shallowRef<{ ids: string[]; text: string; delivery: 'file' | 'link' } | null>(
+  null,
+)
+export function startConversion(ids: string[] = [], text = '', delivery: 'file' | 'link' = 'file') {
+  conversionStart.value = { ids: ids.slice(), text, delivery }
   go('convert')
 }
-type Preference = 'nh-theme' | 'nh-current' | 'nh-folded' | 'nh-view'
+type Preference = 'nh-theme' | 'nh-current' | 'nh-folded' | 'nh-view' | 'nh-client'
 export function preference(key: Preference) {
   try {
     return localStorage.getItem(key)
@@ -225,7 +227,8 @@ export function go(to: Page) {
 }
 export function readHash() {
   const to = location.hash.slice(1)
-  go(Object.hasOwn(titles, to) ? (to as Page) : 'convert')
+  if (to !== page.value) go(Object.hasOwn(titles, to) ? (to as Page) : 'convert')
+  else document.title = titles[page.value] + ' · NodeHub'
 }
 export type DialogName =
   | 'node'
@@ -285,6 +288,18 @@ export const promptInfo = shallowRef<{
 export function confirmAction(title: string, body: string, label: string, run: () => void, danger = true) {
   promptInfo.value = { title, body, label, run, danger }
 }
+// A one-time result must not replace a form opened while the request was in flight.
+const readyLinks = ref<Partial<Dialog>[]>([])
+export const issuing = ref(false)
+export function deliverLink(id: string, text: string, mode: Format) {
+  readyLinks.value.push({ id, text, mode })
+}
+watch([() => readyLinks.value.length, dialog, promptInfo], () => {
+  if (!dialog.value && !promptInfo.value && session.value.authenticated && session.value.role !== 'member') {
+    const result = readyLinks.value.shift()
+    if (result) openDialog('link', '订阅链接已生成', result)
+  }
+})
 export const toast = ref({ text: '', bad: false })
 let timer = 0
 export function notify(text: string, bad = false) {
@@ -428,6 +443,7 @@ export async function api<T = any>(op: string, payload?: unknown): Promise<T> {
   if (session.value.authenticated && session.value.account && op !== 'session') {
     options.headers = { ...options.headers, 'X-NodeHub-Account': session.value.account }
   }
+  const owner = session.value
   let res: Response
   try {
     res = await fetch('/api/' + op, { ...options, cache: 'no-store', signal: AbortSignal.timeout(35000) })
@@ -438,7 +454,7 @@ export async function api<T = any>(op: string, payload?: unknown): Promise<T> {
     throw new Error('服务返回格式错误，请检查反向代理')
   })
   if (!res.ok) {
-    if (res.status === 401 && session.value.authenticated) {
+    if (res.status === 401 && owner === session.value && session.value.authenticated) {
       signOutLocal()
     }
     throw new Error(answer.error || '提交失败')
@@ -447,6 +463,7 @@ export async function api<T = any>(op: string, payload?: unknown): Promise<T> {
   return answer as T
 }
 function signOutLocal() {
+  readyLinks.value = []
   session.value.authenticated = false
   session.value.role = ''
   session.value.account = ''
@@ -462,8 +479,9 @@ function signOutLocal() {
 export async function refresh(announce = false) {
   refreshing.value = true
   try {
+    const owner = session.value
     const fresh = await api<Catalog>('state')
-    if (!session.value.authenticated || fresh.rev < data.value.rev) return
+    if (owner !== session.value || !session.value.authenticated || fresh.rev < data.value.rev) return
     data.value = fresh
     const chosen = current.value || preference('nh-current') || ''
     current.value = byId(fresh.subs, chosen)?.id || fresh.subs[0]?.id || ''

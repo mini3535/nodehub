@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from './PageHeader.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import {
   Plus,
@@ -38,6 +39,7 @@ import {
   remember,
   current,
   currentSub,
+  switchSub,
   nextNodeFilter,
   byId,
   protocols,
@@ -136,7 +138,8 @@ function toggleMenu(event: MouseEvent, id: string) {
   const bounds = anchor.getBoundingClientRect()
   const header = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
   const above = bounds.top - header - 16
-  const below = window.innerHeight - bounds.bottom - 16
+  const dock = document.querySelector('.mobile-tabs')?.getBoundingClientRect().height || 0
+  const below = window.innerHeight - dock - bounds.bottom - 16
   menuAbove.value = below < 350 && above > below
   menuHeight.value = Math.max(90, Math.floor(menuAbove.value ? above : below))
   menu.value = id
@@ -174,11 +177,35 @@ watch(data, () => {
   if (!byId(groups.value, group.value)) group.value = ''
   if (!byId(data.value.servers, server.value)) server.value = ''
   if (!tags.value.includes(tag.value)) tag.value = ''
-  if (!currentSub.value) scope.value = ''
-  checked.value = checked.value.filter((id) => byId(data.value.nodes, id))
+  if (!currentSub.value || (scope.value === 'out' && currentSub.value.scope === 'chains')) scope.value = ''
+  const matches = new Set(filtered.value.map((n) => n.id))
+  checked.value = checked.value.filter((id) => matches.has(id))
   part.value = Math.min(part.value, pages.value)
 })
+function chooseScope(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  if (!value) {
+    scope.value = ''
+    return
+  }
+  const [mode, id] = value.split(':')
+  if (id) switchSub(id)
+  scope.value = mode
+}
+const applied = computed(() =>
+  [
+    status.value && (status.value === 'disabled' ? '已停用' : '已启用'),
+    group.value && byId(data.value.groups, group.value)?.name,
+    tag.value,
+    source.value && sources[source.value],
+    scope.value && (scope.value === 'out' ? '已移出 ' : '') + currentSub.value?.name,
+    server.value && byId(data.value.servers, server.value)?.name,
+  ]
+    .filter(Boolean)
+    .join(' · '),
+)
 function reset() {
+  sort.value = 'custom'
   query.value =
     source.value =
     tag.value =
@@ -214,12 +241,15 @@ function changeView(v: string) {
 function advance(step: number) {
   part.value += step
   menu.value = ''
-  document.getElementById('library-top')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  document.getElementById('library-top')?.scrollIntoView({
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    block: 'start',
+  })
 }
 function showGroup(id: string) {
   reset()
   group.value = id
-  filters.value = true
+  filters.value = false
   tab.value = 'nodes'
 }
 function openBatch(mode: string) {
@@ -314,16 +344,16 @@ function beginDrag(id: string, event: DragEvent) {
 }
 </script>
 <template>
-  <section class="page-head node-head">
-    <div>
-      <h1>节点管理</h1>
-      <p class="muted" v-if="data.nodes.length">
-        共 {{ data.nodes.length }} 个节点，已启用 {{ enabledCount }} 个，已停用
-        {{ data.nodes.length - enabledCount }} 个
-      </p>
-      <p class="muted" v-else>保存常用节点，按用途分组后转换或发布订阅。</p>
-    </div>
-    <div class="actions" v-if="tab === 'nodes'">
+  <PageHeader class="node-head">
+    <template #meta>
+      <small v-if="data.nodes.length && tab === 'nodes'">
+        已启用 {{ enabledCount }}
+        <template v-if="data.nodes.length > enabledCount">
+          · 已停用 {{ data.nodes.length - enabledCount }}
+        </template>
+      </small>
+    </template>
+    <template v-if="tab === 'nodes'">
       <button class="secondary" @click="openDialog('import', '批量导入')">
         <Import />
         批量导入
@@ -332,12 +362,12 @@ function beginDrag(id: string, event: DragEvent) {
         <Plus />
         新增节点
       </button>
-    </div>
+    </template>
     <button v-else class="primary" @click="openDialog('group', '新建节点组')">
       <FolderPlus />
       新建分组
     </button>
-  </section>
+  </PageHeader>
   <section id="library-top" class="lib-controls">
     <div class="tabs-line">
       <div class="tabs">
@@ -350,6 +380,29 @@ function beginDrag(id: string, event: DragEvent) {
           <FolderOpen />
           节点组
           <span>{{ groups.length }}</span>
+        </button>
+      </div>
+      <div v-if="tab === 'nodes' && data.nodes.length" class="filters">
+        <div class="input-wrap">
+          <Search />
+          <input
+            id="node-search"
+            type="search"
+            v-model="query"
+            aria-label="搜索节点"
+            placeholder="搜索名称、地址或标签"
+          />
+        </div>
+        <button
+          class="secondary filter-btn"
+          :class="{ on: filters || extra || kind || sort !== 'custom' }"
+          @click="filters = !filters"
+          :aria-expanded="filters"
+          aria-controls="node-filter-options"
+        >
+          <SlidersHorizontal />
+          筛选
+          <span v-if="extra || kind">{{ extra + (kind ? 1 : 0) }}</span>
         </button>
       </div>
       <div class="actions small-actions" v-if="tab === 'nodes' && data.nodes.length">
@@ -389,17 +442,7 @@ function beginDrag(id: string, event: DragEvent) {
       </div>
     </div>
     <template v-if="tab === 'nodes' && data.nodes.length">
-      <div class="filters">
-        <div class="input-wrap">
-          <Search />
-          <input
-            id="node-search"
-            type="search"
-            v-model="query"
-            aria-label="搜索节点"
-            placeholder="搜索节点名称、地址、协议或标签"
-          />
-        </div>
+      <div v-show="filters" id="node-filter-options" class="filters advanced">
         <label class="sort">
           <ArrowUpDown />
           <select v-model="sort" aria-label="节点排序">
@@ -409,18 +452,6 @@ function beginDrag(id: string, event: DragEvent) {
             <option value="reverse">逆序排列</option>
           </select>
         </label>
-        <button
-          class="secondary filter-btn"
-          :class="{ on: filters || extra }"
-          @click="filters = !filters"
-          :aria-expanded="filters"
-        >
-          <SlidersHorizontal />
-          筛选
-          <span v-if="extra">{{ extra }}</span>
-        </button>
-      </div>
-      <div class="filters advanced" v-if="filters">
         <select v-model="source" aria-label="节点来源">
           <option value="">全部来源</option>
           <option v-for="(label, value) in sources" :key="value" :value="value">{{ label }}</option>
@@ -433,10 +464,20 @@ function beginDrag(id: string, event: DragEvent) {
           <option value="">全部节点组</option>
           <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
         </select>
-        <select v-model="scope" aria-label="订阅筛选">
+        <select :value="scope ? scope + ':' + current : ''" aria-label="订阅筛选" @change="chooseScope">
           <option value="">全部订阅范围</option>
-          <option v-if="currentSub" value="sub">仅 {{ currentSub.name }}</option>
-          <option v-if="currentSub && currentSub.scope !== 'chains'" value="out">已从当前订阅移出</option>
+          <optgroup label="仅看订阅内节点" v-if="data.subs.length">
+            <option v-for="sub in data.subs" :key="sub.id" :value="'sub:' + sub.id">{{ sub.name }}</option>
+          </optgroup>
+          <optgroup label="已移出的节点" v-if="data.subs.some((s) => s.excluded.length)">
+            <option
+              v-for="sub in data.subs.filter((s) => s.excluded.length)"
+              :key="sub.id"
+              :value="'out:' + sub.id"
+            >
+              已移出 {{ sub.name }}
+            </option>
+          </optgroup>
         </select>
         <select v-model="server" aria-label="服务器筛选">
           <option value="">全部服务器</option>
@@ -448,14 +489,14 @@ function beginDrag(id: string, event: DragEvent) {
           <option value="disabled">已停用</option>
         </select>
       </div>
-      <div class="chip-line">
+      <div class="chip-line" v-if="filters || kind || applied || sort !== 'custom'">
         <div class="chips">
-          <button :aria-pressed="!kind" @click="kind = ''">
+          <button v-if="filters" :aria-pressed="!kind" @click="kind = ''">
             全部
             <small>{{ pool.length }}</small>
           </button>
           <button
-            v-for="key in kinds"
+            v-for="key in filters ? kinds : kinds.filter((k) => k === kind)"
             :key="key"
             :aria-pressed="kind === key"
             @click="kind = kind === key ? '' : key"
@@ -464,7 +505,11 @@ function beginDrag(id: string, event: DragEvent) {
             {{ protocols[key] }}
             <small>{{ counts[key] || 0 }}</small>
           </button>
-          <button v-if="changed" class="reset" @click="reset">
+          <small v-if="applied">{{ applied }}</small>
+          <small v-if="sort !== 'custom'">
+            {{ sort === 'name' ? '名称排序' : sort === 'type' ? '协议排序' : '逆序排列' }}
+          </small>
+          <button v-if="changed || sort !== 'custom'" class="reset" @click="reset">
             <X />
             清除筛选
           </button>
@@ -580,6 +625,9 @@ function beginDrag(id: string, event: DragEvent) {
             :style="{ maxHeight: menuHeight + 'px' }"
           >
             <div class="menu-label">{{ sources[n.source] }} · #{{ (part - 1) * perPage + i + 1 }}</div>
+            <div class="node-facts" v-if="tagLabel(n) || n.options?.udp || n.tags.length">
+              {{ [tagLabel(n), n.options?.udp ? 'UDP' : '', ...n.tags].filter(Boolean).join(' · ') }}
+            </div>
             <button @click="copyNode(n)">
               <Files />
               复制为新节点
@@ -607,11 +655,11 @@ function beginDrag(id: string, event: DragEvent) {
               @click="openActions(n, 'exclude')"
             >
               <FolderMinus />
-              移出当前订阅
+              <span>移出「{{ currentSub.name }}」</span>
             </button>
             <button v-else-if="currentSub?.excluded.includes(n.id)" @click="restoreNode(n.id)">
               <FolderPlus />
-              恢复订阅范围
+              <span>恢复到「{{ currentSub.name }}」</span>
             </button>
             <hr />
             <button class="red" @click="openActions(n, 'delete')">
@@ -685,8 +733,14 @@ function beginDrag(id: string, event: DragEvent) {
             : '可以手动填写，也可以从链接或 YAML 文件导入。'
         }}
       </p>
-      <button v-if="data.nodes.length" class="secondary" @click="reset">清除筛选</button>
-      <button class="secondary" v-else @click="startConversion()">
+      <button
+        v-if="data.nodes.length && !(filters || kind || applied || sort !== 'custom')"
+        class="secondary"
+        @click="reset"
+      >
+        清除筛选
+      </button>
+      <button class="secondary" v-if="!data.nodes.length" @click="startConversion()">
         <ArrowRightLeft />
         只需转换格式
       </button>

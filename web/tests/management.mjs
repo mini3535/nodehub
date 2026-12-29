@@ -70,13 +70,13 @@ try {
     nav.map((s) => s.trim()),
     [
       '工作台',
+      '订阅转换',
+      '节点管理',
+      '订阅管理',
+      '分流策略',
+      '链式代理',
       '服务器',
       '探针中心',
-      '节点管理',
-      '链式代理',
-      '分流策略',
-      '订阅转换',
-      '订阅管理',
       '用户与访问',
       '系统设置',
     ],
@@ -151,7 +151,8 @@ try {
   assert.equal(await (await fetch(link)).text(), yaml)
   await press('完成', member)
   await layout(member)
-  assert(await member.getByRole('button', { name: '生成设备链接' }).isDisabled())
+  await member.getByText(/设备已达上限。要添加新设备/).waitFor()
+  assert.equal(await member.getByRole('button', { name: '生成设备链接' }).count(), 0)
   await press('重发', member)
   await press('确认重发', member)
   await linkBox.waitFor()
@@ -178,6 +179,16 @@ try {
       .evaluate((el) => el.matches(':disabled') && el.textContent.includes('已达上限')),
   )
   await submit('取消')
+  await press('撤销', member)
+  await press('撤销链接', member)
+  await member.getByPlaceholder('如 家庭路由器').fill('备用手机')
+  assert.equal((await fetch(link)).status, 404)
+  await press('生成设备链接', member)
+  await linkBox.waitFor()
+  link = await linkBox.inputValue()
+  assert.equal((await fetch(link)).status, 200)
+  await press('完成', member)
+  await page.reload()
   await press(/^订阅用户/)
   await press('编辑', page.locator('.user-row'))
   await modal.getByText(/停用账号并撤销/).click()

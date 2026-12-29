@@ -77,6 +77,25 @@ try {
   await choose('开始使用')
   await page.getByLabel('订阅地址或节点链接').waitFor()
   assert.equal(new URL(page.url()).hash, '#convert')
+  const testDraft = 'socks5://draft.example.invalid:1080#Draft'
+  const draftInput = page.getByLabel('订阅地址或节点链接')
+  await draftInput.fill(testDraft)
+  await page.getByRole('link', { name: '节点', exact: true }).click()
+  await page.getByRole('link', { name: '转换', exact: true }).click()
+  assert.equal(await draftInput.inputValue(), testDraft)
+  await page.getByRole('link', { name: '订阅', exact: true }).click()
+  await choose('从链接转换')
+  assert.equal(await draftInput.inputValue(), testDraft)
+  assert.equal(await button('订阅链接').getAttribute('aria-pressed'), 'true')
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+  const primary = await button('生成订阅链接').boundingBox()
+  const dock = await page.locator('.mobile-tabs').boundingBox()
+  assert(primary.y + primary.height <= dock.y, 'generated link action below the mobile navigation')
+  assert(
+    !(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes(
+      'draft.example.invalid',
+    ),
+  )
   await page.setViewportSize({ width: 1280, height: 720 })
   await choose('节点管理')
   await text('添加你的第一个节点')
@@ -88,7 +107,10 @@ try {
   await page.setViewportSize({ width: 1280, height: 720 })
   await choose('登录控制台')
   await text('添加你的第一个节点')
-  console.log('✓ initialization, logout and login')
+  await choose('订阅转换')
+  assert.equal(await draftInput.inputValue(), '')
+  await choose('节点管理')
+  console.log('✓ mobile navigation, draft handoff, primary button visibility and logout cleanup')
   await choose('新增节点', page.locator('.node-head'))
   await byPlaceholder('例如 东京 · 主线路').fill('个人节点')
   await modal.locator('select').first().selectOption('socks5')
@@ -139,7 +161,7 @@ try {
   await closed()
   await text('路由器组')
   console.log('✓ create, preview, deduplicate, validate, batch tag, list and group')
-  await choose('新建订阅', page.locator('header'))
+  await choose('快速新建订阅')
   await byPlaceholder('例如 电脑日常订阅').fill('电脑完整配置')
   await submit('保存草稿')
   await choose('预览并发布', sub('电脑完整配置'))
@@ -193,6 +215,7 @@ try {
   await check(computer)
   await check(router, 1)
   await choose('订阅管理')
+  await choose('详情', sub('家庭路由'))
   await choose('历史版本', sub('家庭路由'))
   await submit('切换至此版')
   await choose('切换版本')
@@ -219,8 +242,7 @@ try {
   assert(await page.locator('.main').evaluate((el) => el.inert))
   await page.keyboard.press('Escape')
   await page.locator('.main:not([inert])').waitFor()
-  await choose('打开菜单')
-  await choose('工作台')
+  await page.getByRole('link', { name: '工作台', exact: true }).click()
   await text('发布概览')
   await noOverflow()
   await choose('查看 SOCKS5 节点')
@@ -229,7 +251,20 @@ try {
   await noOverflow()
   await page.setViewportSize({ width: 320, height: 640 })
   await choose('打开菜单')
-  await choose('节点管理')
+  const drawer = page.getByRole('navigation', { name: '主要导航' })
+  assert.equal(await button('节点管理', drawer).count(), 0)
+  const settings = button('系统设置', drawer)
+  assert(
+    await settings.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const area = el.closest('nav').getBoundingClientRect()
+      return r.top >= area.top && r.bottom <= Math.min(area.bottom, window.innerHeight)
+    }),
+    'settings must be visible in the small-screen drawer without scrolling',
+  )
+  await settings.click()
+  await page.getByRole('heading', { name: '系统设置', level: 1 }).waitFor()
+  await page.getByRole('link', { name: '节点', exact: true }).click()
   await noOverflow()
   await choose('编辑', card('Imported'))
   await noOverflow()
@@ -266,6 +301,11 @@ try {
   await action('预览配置')
   await text('有效 3', cv)
   assert((await preview.innerText()).includes('proxy-groups:'))
+  await action('折叠配置内容')
+  assert(!(await preview.isVisible()))
+  assert((await cv.locator('.code-preview').boundingBox()).height < 60)
+  await action('展开配置内容')
+  assert(await preview.isVisible())
   assert(!(await preview.innerText()).includes('12345678-1234'))
   await cv.getByText(/个 REALITY 节点含 spx/).waitFor()
   const fullYaml = await configDownload()
@@ -353,6 +393,7 @@ try {
   assert(await button('下载配置', cv).isDisabled())
   await action('订阅链接')
   await cv.getByLabel(/跳过 1 条错误/).check()
+  await action('设置名称和有效期')
   await cv.getByLabel('订阅名称').fill('转换测试')
   await cv.getByLabel('设备名称').fill('New Device')
   await cv.getByLabel('链接有效期').selectOption('7')
@@ -408,7 +449,8 @@ try {
   requests.length = 0
   await raw.fill('https://127.0.0.1/private-test-url')
   await button('读取并预览', cv).waitFor()
-  assert(await button('下载配置', cv).isDisabled())
+  assert(await cv.locator('.export-primary').isDisabled())
+  assert(!(await button('下载配置', cv).isVisible()))
   await page.waitForTimeout(480)
   assert.deepEqual(requests, [], 'a server read requires explicit consent')
   await action('读取并预览')
@@ -416,16 +458,96 @@ try {
   assert(!(await cv.getByRole('alert').innerText()).includes('private-test-url'))
   assert.deepEqual(requests, ['/api/convert/read'])
   page.off('request', observe)
+  // Fake only the upstream round trip. Each ticket can be reused during a
+  // visit and must be released when navigating, even if it arrives late.
+  const ticketRequests = []
+  await page.route('**/api/convert/forget', async (route) => {
+    ticketRequests.push(route.request().postDataJSON().ticket)
+    await route.fulfill({ json: { ok: true } })
+  })
+  let readCount = 0
+  let releaseLateRead
+  const lateRead = new Promise((resolve) => {
+    releaseLateRead = resolve
+  })
+  await page.route('**/api/convert/read', async (route) => {
+    const serial = ++readCount
+    if (serial === 2) await lateRead
+    await route.fulfill({ json: { ticket: 'fixture-remote-' + serial } })
+  })
+  await page.route('**/api/convert/preview', async (route) => {
+    const { ticket, ...input } = route.request().postDataJSON()
+    assert.equal(ticket, 'fixture-remote-1', 'a stale remote response must not preview')
+    const response = await route.fetch({ postData: { ...input, text: trojan } })
+    await route.fulfill({ response })
+  })
+  const sourceFixture = 'https://source.example.invalid/demo'
+  await raw.fill(sourceFixture)
+  await action('读取并预览')
+  await text('有效 1', cv)
+  const firstRelease = page.waitForResponse('**/api/convert/forget')
+  await choose('节点管理')
+  assert.equal((await firstRelease).status(), 200)
+  await choose('订阅转换')
+  assert.equal(await raw.inputValue(), sourceFixture)
+  assert.equal(await cv.getByText('有效 1', { exact: true }).count(), 0)
+  const request = page.waitForRequest('**/api/convert/read')
+  await action('读取并预览')
+  await request
+  await choose('节点管理')
+  const lateRelease = page.waitForResponse('**/api/convert/forget')
+  releaseLateRead()
+  assert.equal((await lateRelease).status(), 200)
+  await choose('订阅转换')
+  await button('读取并预览', cv).waitFor()
+  assert.deepEqual(ticketRequests, ['fixture-remote-1', 'fixture-remote-2'])
+  assert.equal(await raw.inputValue(), sourceFixture)
+  assert.equal(await cv.getByText('有效 1', { exact: true }).count(), 0)
+  for (const op of ['read', 'preview', 'forget']) await page.unroute('**/api/convert/' + op)
   await action('清空')
   const rocketYaml = await checkEncodedVLESS(page, raw)
   await action('订阅链接')
   assert(await button('生成订阅链接', cv).isEnabled())
+  const issuance = page.waitForRequest('**/api/convert/issue')
+  let resumeIssue
+  const hold = new Promise((resolve) => {
+    resumeIssue = resolve
+  })
+  await page.route(
+    '**/api/convert/issue',
+    async (route) => {
+      const response = await route.fetch()
+      await hold
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
   await action('生成订阅链接')
+  await issuance
+  await choose('节点管理')
+  await choose('新增节点', page.locator('.node-head'))
+  const unsaved = byPlaceholder('例如 东京 · 主线路')
+  await unsaved.fill('未保存的节点名称')
+  const refreshed = page.waitForResponse('**/api/state')
+  resumeIssue()
+  await refreshed
+  assert.equal(await unsaved.inputValue(), '未保存的节点名称')
+  await submit('取消')
   const rocketURL = await modal.locator('textarea[readonly]').inputValue()
   assert(rocketURL.startsWith(origin + '/s/'))
   await submit('完成')
   await closed()
   assert.equal(await check(rocketURL, 1, true), rocketYaml)
+  const oneDevice = await state()
+  await choose('订阅转换')
+  await action('添加其他设备')
+  const secondURL = await link('另一台设备')
+  assert.notEqual(rocketURL, secondURL)
+  assert.equal(await check(secondURL, 1, true), rocketYaml)
+  const twoDevices = await state()
+  assert.equal(twoDevices.devices.length, oneDevice.devices.length + 1)
+  assert.equal(twoDevices.subs.length, oneDevice.subs.length)
+  console.log('✓ one-time link survives navigation, preserves open forms and reuses the subscription')
   console.log('✓ Encoded VLESS preview, error recovery, Mihomo download and matching device subscription')
   await action('清空')
   await choose('订阅管理')
@@ -549,8 +671,7 @@ try {
   )
   await page.reload()
   await raw.waitFor()
-  await choose('打开菜单')
-  await choose('节点管理')
+  await page.getByRole('link', { name: '节点', exact: true }).click()
   await choose('卡片视图')
   await page.locator('.node-layout.grid').waitFor()
   await noOverflow()

@@ -4,63 +4,9 @@
 :root[data-theme='dark'] {
   --chart-purple: #c1a2ff;
 }
-/* Keep all ten destinations reachable on compact laptops. */
-.sidebar .nav-section {
-  margin-block: 18px 5px;
-}
-.sidebar .nav-link {
-  margin-block: 1px;
-}
-.sidebar .side-bottom {
-  padding-top: 18px;
-}
-@media (max-height: 820px) {
-  .sidebar .nav-section {
-    margin-block: 12px 3px;
-  }
-  .sidebar .nav-link {
-    height: 39px;
-  }
-  .sidebar .side-bottom {
-    padding-top: 12px;
-  }
-  .sidebar .workspace {
-    padding-block: 9px;
-  }
-  .sidebar .build {
-    padding-top: 11px;
-  }
-}
-@media (max-height: 738px) {
-  .sidebar .workspace {
-    display: none;
-  }
-  .sidebar .nav-section {
-    margin-block: 9px 3px;
-  }
-  .sidebar .nav-link {
-    height: 38px;
-  }
-  .sidebar .side-bottom {
-    padding-top: 2px;
-  }
-}
-@media (max-height: 650px) {
-  .sidebar .nav-section {
-    font-size: 10px;
-    margin-block: 8px 3px;
-  }
-  .sidebar .brand {
-    height: 56px;
-  }
-  .sidebar .nav-link {
-    height: 36px;
-  }
-}
 .manage-filter,
 .access-switch,
 .hint-row,
-.overview-shortcuts button,
 .probe-summary > div,
 .route-example,
 .route-path,
@@ -153,58 +99,22 @@
   background: var(--paper);
   box-shadow: var(--shadow);
 }
-.overview-shortcuts,
 .probe-summary {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 12px;
 }
-.overview-shortcuts button {
-  gap: 10px;
+.probe-jump {
+  color: var(--accent);
+  gap: 5px;
+  min-height: 40px;
   font-size: 13px;
-  color: var(--text);
-  padding: 12px 18px;
-  border-radius: 9px;
-  position: relative;
 }
-.overview-shortcuts button + button:before {
-  content: '';
-  width: 1px;
-  height: 24px;
-  position: absolute;
-  left: 0;
-  background: var(--line);
-}
-.overview-shortcuts button:hover,
-.probe-jump:hover {
-  background: var(--light);
-  color: var(--accent);
-}
-.overview-shortcuts svg:first-child,
-.probe-jump svg:first-child {
-  color: var(--accent);
-  width: 19px;
-  height: 19px;
-}
-.overview-shortcuts strong {
-  margin-left: auto;
-  color: var(--fg);
-  font-size: 15px;
-  font-variant-numeric: tabular-nums;
-}
-.overview-shortcuts svg:last-child,
 .probe-jump svg:last-child {
   width: 14px;
-  color: var(--faint);
 }
-.probe-jump {
-  justify-content: flex-start;
-  font-size: 13px;
-  gap: 8px;
-  padding: 11px 12px;
-  background: var(--surface);
-  color: var(--text);
-  border-radius: 9px;
+.probe-jump:hover {
+  text-decoration: underline;
 }
 .route-example {
   justify-content: center;
@@ -418,6 +328,11 @@
 .portal-device {
   padding-block: 16px;
 }
+.portal-limit {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 6px 0 8px;
+}
 .portal-device:last-child {
   padding-bottom: 0;
 }
@@ -463,27 +378,25 @@
 .monitor .row {
   gap: 10px;
 }
-.monitor-idle {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  text-align: center;
-  border-radius: 10px;
-  background: var(--surface);
-  padding: 21px 14px;
+.monitor-grid {
+  align-items: start;
+  gap: 12px;
 }
-.monitor-idle svg {
-  width: 27px;
-  height: 27px;
-  color: var(--muted);
-  margin-bottom: 3px;
+.monitor.unregistered {
+  gap: 9px;
+  padding: 14px 16px;
 }
-.monitor-idle strong {
-  font-size: 13px;
-  color: var(--text);
+.monitor.unregistered .actions {
+  border: 0;
+  padding: 0;
+  justify-content: flex-end;
+}
+.monitor.unregistered .actions button {
+  box-shadow: none;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  padding-inline: 6px;
 }
 .monitor .badge,
 .monitor .push {
@@ -567,9 +480,6 @@
   .user-row {
     gap: 12px;
   }
-  .overview-shortcuts button {
-    padding: 10px;
-  }
   .route-path {
     gap: 8px;
   }
@@ -596,9 +506,6 @@
   .user-row > .badge {
     grid-column: 2;
     grid-row: 1;
-  }
-  .overview-shortcuts button {
-    gap: 6px;
   }
   .probe-summary > div {
     display: grid;
@@ -631,26 +538,6 @@
   .manage-filter .input-wrap {
     width: 100%;
   }
-  .overview-shortcuts {
-    padding: 6px 0;
-  }
-  .overview-shortcuts button {
-    flex-direction: column;
-    gap: 6px;
-    padding: 8px 0;
-    font-size: 12px;
-  }
-  .overview-shortcuts button + button:before {
-    height: 44px;
-    top: 20%;
-  }
-  .overview-shortcuts button strong {
-    margin: 0;
-    font-size: 14px;
-  }
-  .overview-shortcuts button > svg:last-child {
-    display: none;
-  }
   .probe-summary {
     padding: 10px 0;
   }
@@ -667,12 +554,7 @@
     font-size: 12px;
   }
   .probe-summary .symbol {
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-  }
-  .probe-summary .symbol svg {
-    width: 16px;
+    display: none;
   }
   .monitor {
     gap: 16px;
@@ -711,14 +593,29 @@
   .route-example svg {
     width: 14px;
   }
+  .route-card {
+    padding: 14px;
+  }
+  .route-card .row h2 {
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
   .manage-actions {
-    gap: 6px;
+    padding-top: 10px;
+    margin-top: 10px;
+    gap: 4px;
   }
   .manage-actions .flat {
     padding-inline: 5px;
   }
+  .manage-actions button {
+    min-height: 44px;
+  }
+  .manage-actions .icon {
+    width: 44px;
+  }
   .manage-actions .compact {
-    padding-inline: 9px;
+    padding-inline: 8px;
   }
   .hop-row {
     gap: 1px;
@@ -733,9 +630,11 @@
     font-size: 12px;
   }
   .access-switch {
+    margin-bottom: 12px;
     width: 100%;
   }
   .access-switch button {
+    min-height: 40px;
     padding-inline: 7px;
     gap: 6px;
   }
@@ -795,7 +694,7 @@
   .access-switch button {
     font-size: 12px;
   }
-  .manage-actions .compact svg {
+  .manage-actions button:not(.icon) svg {
     display: none;
   }
   .monitor .row {
@@ -810,9 +709,7 @@
   .monitor .actions svg {
     display: none;
   }
-  .probe-jump {
-    padding-inline: 7px;
-  }
+
   .user-row .actions .flat {
     padding-inline: 5px;
   }

@@ -2,12 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.8
+version=0.1.9
 # The ZIP build changes only the image source. Both editions use this menu.
 offline=false
 bundle=
-compose_sha256=695fc4aba06051fd1cbc42a5f418093cfff40ce748768bc7195ed42acf38a2f0
-offline_sha256=0ef25b2d704fb37f219c016968bb24e43da31eee913231de3d7de07339595dfd
+compose_sha256=c29013e59ff9397fdad7eeba9cb55ecd0ec40502f5b61db9982faca0b02824ae
+offline_sha256=c3f3a82f01a7bf293c10736f0103b5b059c9b879c07003bf2c64b6c02cf31c03
 project=nodehub
 mode=
 host=
@@ -158,6 +158,8 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        695fc4aba06051fd1cbc42a5f418093cfff40ce748768bc7195ed42acf38a2f0|\
+        0ef25b2d704fb37f219c016968bb24e43da31eee913231de3d7de07339595dfd|\
         176c2e281a9db5fbf042921b1f79311030bf4326c9cbd15be01754c8397f599c|\
         4622f7cecf1b0ca48779954a14b4de5dce54a0ed2659b22aa7fa8373a9437d5c|\
         e1959c0415599ca0dc2e5cd760aa4092c74bb009f07b716991c4ba1d639aafeb|\
@@ -537,12 +539,14 @@ retire_installer() {
     [ -f "$old" ] && [ ! -L "$old" ] && [ -f "$launcher" ] || return 0
     digest=$(sha256sum "$old") || return 1
     case "$old:${digest%% *}" in
+        install-online.sh:2e301ed6047dc6fe0331637b6cca744beb7e5c91502f1e66ec0a91b5bb072bcc|\
         install-online.sh:4939765f079dd6597984f1d27bf95f8269d56f1875a5f1d474fa0fa7579a9639|\
         install-online.sh:079e893e99cedc4bb464e682ea6e4038ad273cae0ef11b00c1be1e2dd4298359|\
         install-online.sh:cd42db767f7b54eddc9c2ca26cd31cf73396f5847e10ece6e3a03a808994b472|\
         install-online.sh:f627bc1250ea4587398c46aed372738400a9003bca85a8cf136c7c697102ce3e|\
         install-online.sh:e8946227dc52a27ea03f4578e6c708107dac7356df59b9a01d6f757726f875b8|\
         install-online.sh:9c58b7709fd04a4b637fa5c567f426eee28eab8b895ac37b6c822edb60fe83ba|\
+        install.sh:49efc0cc51fcf979b033a8dcfe7a23fa4276525c33204dfc5d3a3d7c441f3d2e|\
         install.sh:2569700b5b2544b2b14935909fc44429d86fdc71cf31ac0ec146f02a8dd0f4d9|\
         install.sh:7ca61f7a5c7504a574290ade66fe8783ff08ad8bc8e657616ce572605134f604|\
         install.sh:12d39829920da257d1500fc493a5e51f9635c030fa2bddab4a9fc19297ed1be0|\

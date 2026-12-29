@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { FileText, LockKeyhole, Maximize2, X } from '@lucide/vue'
+import { ChevronDown, LockKeyhole, Maximize2, X } from '@lucide/vue'
 import ConfigCode from './ConfigCode.vue'
 
 // This component has no access to the input, exported credentials or device URL.
-defineProps<{ title: string; redacted: string; local: boolean }>()
+defineProps<{ title: string; redacted: string }>()
+const folded = defineModel<boolean>('folded', { default: false })
 const dialog = ref<HTMLDialogElement>()
 const container = ref<HTMLElement>()
 const expanded = ref(false)
@@ -24,25 +25,26 @@ function collapse() {
 }
 </script>
 <template>
-  <div ref="container" class="code-preview">
+  <div ref="container" class="code-preview" :class="{ collapsed: folded }">
     <div class="code-bar">
-      <FileText />
-      {{ title }}
-      <span v-if="!local" class="redacted push">
+      <button
+        class="code-toggle"
+        :aria-expanded="!folded"
+        :aria-label="folded ? '展开配置内容' : '折叠配置内容'"
+        @click="folded = !folded"
+      >
+        <ChevronDown />
+        <span>{{ title }}</span>
+      </button>
+      <span class="redacted push">
         <LockKeyhole />
         脱敏预览
       </span>
-      <button
-        class="icon enlarge"
-        :class="{ push: local }"
-        title="放大预览"
-        aria-label="放大预览"
-        @click="expand"
-      >
+      <button class="icon enlarge" title="放大预览" aria-label="放大预览" @click="expand">
         <Maximize2 />
       </button>
     </div>
-    <ConfigCode :text="redacted" />
+    <ConfigCode v-show="!folded" :text="redacted" />
   </div>
   <dialog ref="dialog" class="modal enlarged-code" aria-labelledby="enlarged-title" @close="collapse">
     <template v-if="expanded">

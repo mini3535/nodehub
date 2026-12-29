@@ -113,7 +113,7 @@ function manage(dev: Device, renew = false) {
     </div>
     <div v-if="error" class="error" role="alert">{{ error }}</div>
     <template v-if="me">
-      <form class="panel stack" v-if="me.subs.length" @submit.prevent="action('issue')">
+      <form class="panel stack" v-if="me.subs.length && !full" @submit.prevent="action('issue')">
         <div class="row wrap">
           <span class="symbol"><Rss /></span>
           <h2>添加设备</h2>
@@ -134,14 +134,14 @@ function manage(dev: Device, renew = false) {
           </label>
         </div>
         <div class="row wrap">
-          <small>{{ full ? '设备已达上限，请先撤销旧链接。' : '链接只显示一次，请妥善保存。' }}</small>
-          <button class="primary push" :disabled="busy || full || !chosen">
+          <small>链接只显示一次，请妥善保存。</small>
+          <button class="primary push" :disabled="busy || !chosen">
             <Link2 />
             生成设备链接
           </button>
         </div>
       </form>
-      <section v-else class="empty">
+      <section v-if="!me.subs.length" class="empty">
         <Rss />
         <h2>暂时没有可用订阅</h2>
         <p>请联系管理员分配并发布订阅。</p>
@@ -151,7 +151,8 @@ function manage(dev: Device, renew = false) {
           <h2>我的设备</h2>
           <small>{{ me.devices.length }} / {{ me.limit }} 台</small>
         </div>
-        <p v-if="!me.devices.length">生成链接后，可在这里重发或撤销。</p>
+        <p v-if="full && me.subs.length" class="portal-limit">设备已达上限。要添加新设备，请先撤销一个旧链接。</p>
+        <p v-else-if="!me.devices.length">生成链接后，可在这里重发或撤销。</p>
         <div class="portal-device row wrap" v-for="d in me.devices" :key="d.id">
           <span class="symbol"><Smartphone /></span>
           <div>

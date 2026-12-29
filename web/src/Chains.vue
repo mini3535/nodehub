@@ -1,10 +1,10 @@
 <script setup lang="ts">
+import PageHeader from './PageHeader.vue'
 import { computed, ref } from 'vue'
 import {
   Network,
   Plus,
   ArrowRight,
-  Send,
   FileCode2,
   Trash2,
   SquarePen,
@@ -62,22 +62,16 @@ function remove(c: Chain) {
 }
 </script>
 <template>
-  <div class="page-head library-heading">
-    <div>
-      <h1>链式代理</h1>
-      <p class="muted">按连接顺序排列节点，生成 Mihomo 或 sing-box 客户端配置</p>
-    </div>
-    <div class="actions wrap">
-      <button class="secondary" @click="go('nodes')">
-        <Layers />
-        节点库
-      </button>
-      <button class="primary" @click="openDialog('chain', '新建链路')" :disabled="!usable">
-        <Plus />
-        新建链路
-      </button>
-    </div>
-  </div>
+  <PageHeader class="heading-chains">
+    <button class="secondary" @click="go('nodes')">
+      <Layers />
+      节点库
+    </button>
+    <button class="primary" @click="openDialog('chain', '新建链路')" :disabled="!usable">
+      <Plus />
+      新建链路
+    </button>
+  </PageHeader>
   <template v-if="data.chains.length">
     <div class="manage-filter">
       <span>
@@ -86,7 +80,7 @@ function remove(c: Chain) {
       </span>
       <div class="input-wrap">
         <Search />
-        <input type="search" v-model="query" aria-label="搜索链路" placeholder="搜索链路、节点或订阅" />
+        <input type="search" v-model="query" aria-label="搜索链路" placeholder="链路、节点或订阅" />
       </div>
       <select v-model="status" aria-label="链路状态">
         <option value="">全部状态</option>
@@ -120,6 +114,7 @@ function remove(c: Chain) {
         <small>引用订阅</small>
         <button class="flat" v-for="s in referenced(c.id)" :key="s.id" @click="preview([s.id])">
           {{ s.name }}
+          <span v-if="chainReady(c) && referenced(c.id).length === 1">预览并发布</span>
           <ArrowUpRight />
         </button>
       </div>
@@ -135,14 +130,6 @@ function remove(c: Chain) {
         <button v-if="chainReady(c)" class="secondary compact" @click="newChainSub(c.id)">
           <Plus />
           新建订阅
-        </button>
-        <button
-          v-if="chainReady(c) && referenced(c.id).length === 1"
-          class="flat"
-          @click="preview([referenced(c.id)[0].id])"
-        >
-          <Send />
-          预览并发布
         </button>
         <button class="flat" @click="openDialog('chain', '编辑链路', { id: c.id })">
           <SquarePen />

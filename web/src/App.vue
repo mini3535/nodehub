@@ -12,23 +12,18 @@ import {
   Settings,
   Search,
   Command,
-  ChevronsUpDown,
   RefreshCw,
   Moon,
   Sun,
-  Menu,
+  Ellipsis,
   LogOut,
   Eye,
   EyeOff,
   LockKeyhole,
   KeyRound,
-  Check,
   PanelLeftClose,
   PanelLeftOpen,
   ChevronDown,
-  ChevronRight,
-  FlaskConical,
-  CloudCheck,
   UserRound,
   Plus,
   CircleHelp,
@@ -59,11 +54,9 @@ import {
   api,
   busy,
   failure,
-  current,
-  currentSub,
-  switchSub,
   editSub,
   type Page,
+  conversionStart,
   authChanges,
   type Session,
 } from './ui'
@@ -76,18 +69,20 @@ import Portal from './Portal.vue'
 import DialogHost from './DialogHost.vue'
 import Feedback from './Feedback.vue'
 import { startError } from './ui'
-const items: { id: Page; icon: any; section?: string }[] = [
-  { id: 'overview', icon: PanelsTopLeft, section: '工作区' },
+const items: { id: Page; icon: any; section?: string; short?: string }[] = [
+  { id: 'overview', icon: PanelsTopLeft, section: '常用', short: '工作台' },
+  { id: 'convert', icon: ArrowRightLeft, short: '转换' },
+  { id: 'nodes', icon: Layers, short: '节点' },
+  { id: 'subscriptions', icon: Rss, short: '订阅' },
+  { id: 'policies', icon: Waypoints, section: '配置与资源' },
+  { id: 'chains', icon: Network },
   { id: 'servers', icon: Server },
   { id: 'probes', icon: Gauge },
-  { id: 'nodes', icon: Layers, section: '节点与订阅' },
-  { id: 'chains', icon: Network },
-  { id: 'policies', icon: Waypoints },
-  { id: 'convert', icon: ArrowRightLeft },
-  { id: 'subscriptions', icon: Rss },
   { id: 'devices', icon: ShieldCheck, section: '管理' },
   { id: 'settings', icon: Settings },
 ]
+const shortcuts = items.filter((item) => item.short)
+const mac = /Mac|iPad|iPhone/.test(navigator.platform)
 const username = ref('admin')
 const folded = ref(preference('nh-folded') === '1'),
   menu = ref(''),
@@ -99,14 +94,29 @@ const folded = ref(preference('nh-folded') === '1'),
 const reachable = ref(true)
 const nav = ref<HTMLElement>()
 const navButton = ref<HTMLButtonElement>()
+const accountButton = ref<HTMLButtonElement>()
+// Explicit handoffs replace the current in-memory draft.
+const conversionKey = ref(0)
+watch(
+  conversionStart,
+  (start) => {
+    if (start?.ids.length || start?.text) conversionKey.value++
+  },
+  { flush: 'sync' },
+)
 const compact = window.matchMedia('(max-width: 900px)')
 function closeDrawer() {
+  menu.value = ''
   mobileMenu.value = false
 }
 watch(mobileMenu, async (open) => {
   await nextTick()
-  if (open) nav.value?.querySelector<HTMLButtonElement>('[aria-current]')?.focus()
-  else if (!dialog.value && compact.matches) navButton.value?.focus({ preventScroll: true })
+  if (open) {
+    const current = nav.value?.querySelector<HTMLButtonElement>('.nav-link[aria-current]')
+    const closeButton = nav.value?.querySelector<HTMLButtonElement>('.close-nav')
+    const target = current?.getClientRects().length ? current : closeButton
+    target?.focus()
+  } else if (!dialog.value && compact.matches) navButton.value?.focus({ preventScroll: true })
 })
 let statusTimer = 0
 async function statusCheck(event?: Event) {
@@ -140,8 +150,12 @@ function toggleFold() {
   remember('nh-folded', folded.value ? '1' : '0')
 }
 function keydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && menu.value) {
     menu.value = ''
+    accountButton.value?.focus({ preventScroll: true })
+    return
+  }
+  if (e.key === 'Escape') {
     mobileMenu.value = false
   }
   if (
@@ -165,7 +179,7 @@ function toggle(name: string) {
 }
 watch([page, dialog], () => {
   menu.value = ''
-  if (dialog.value) mobileMenu.value = false
+  mobileMenu.value = false
 })
 async function signIn() {
   if (busy.value) return
@@ -211,10 +225,6 @@ onUnmounted(() => {
   window.removeEventListener('keydown', keydown)
   document.removeEventListener('click', outside)
 })
-function selectSubscription(id: string) {
-  switchSub(id)
-  menu.value = ''
-}
 function openSettings() {
   menu.value = ''
   go('settings')
@@ -323,131 +333,113 @@ function openSettings() {
   <div v-else class="shell" :class="{ folded, drawer: mobileMenu }">
     <div class="shade" v-if="mobileMenu" @click="mobileMenu = false"></div>
     <aside ref="nav" class="sidebar" id="console-nav" aria-label="控制台导航">
-      <button class="brand" @click="go('convert')" aria-label="NodeHub 首页">
-        <img src="/mark.svg" alt="" />
-        <span class="brand-text">NodeHub</span>
-      </button>
-      <button v-if="mobileMenu" class="icon mobile-only close-nav" aria-label="关闭菜单" @click="closeDrawer">
-        <X />
-      </button>
-      <button class="find-button" @click="openDialog('search', '搜索功能与节点')" aria-label="全局搜索">
-        <Search />
-        <span>快速搜索</span>
-        <kbd>
-          <Command />
-          K
-        </kbd>
-      </button>
-      <nav aria-label="主要导航">
-        <template v-for="item in items" :key="item.id">
-          <div v-if="item.section" class="nav-section">
-            <span>{{ item.section }}</span>
-          </div>
-          <button
-            class="nav-link"
-            :aria-label="titles[item.id]"
-            :title="titles[item.id]"
-            :aria-current="page === item.id ? 'page' : undefined"
-            @click="go(item.id)"
-          >
-            <component :is="item.icon" />
-            <span>{{ titles[item.id] }}</span>
-            <b v-if="item.id === 'nodes' && data.nodes.length" aria-hidden="true">{{ data.nodes.length }}</b>
-            <b v-if="item.id === 'subscriptions' && data.subs.length" aria-hidden="true">
-              {{ data.subs.length }}
-            </b>
-          </button>
-        </template>
-      </nav>
-      <div class="side-bottom">
-        <div class="workspace" :title="session.demo ? '演示模式，重启后重置' : '自托管服务'">
-          <span class="workspace-icon">
-            <FlaskConical v-if="session.demo" />
-            <CloudCheck v-else />
-          </span>
-          <div>
-            <strong>{{ session.demo ? '演示空间' : '自托管面板' }}</strong>
-            <small>{{ session.demo ? '数据仅在本次运行有效' : '数据保存在当前服务器' }}</small>
-          </div>
-        </div>
-        <div class="build">
-          <i :class="['dot', reachable ? 'good' : 'hysteria2']"></i>
-          <span>{{ reachable ? '服务运行中' : '连接中断' }}</span>
-          <small>v{{ session.version }}</small>
-        </div>
-      </div>
-    </aside>
-    <div class="main" :inert="mobileMenu">
-      <header class="topbar">
-        <button
-          ref="navButton"
-          class="icon mobile-only"
-          aria-label="打开菜单"
-          aria-controls="console-nav"
-          :aria-expanded="mobileMenu"
-          @click="mobileMenu = true"
-        >
-          <Menu />
+      <div class="brand-line">
+        <button class="brand" @click="go('convert')" aria-label="NodeHub 首页">
+          <img src="/mark.svg" alt="" />
+          <span class="brand-text">NodeHub</span>
         </button>
         <button
-          class="icon desktop-only"
+          class="icon desktop-only fold-button"
           :aria-label="folded ? '展开侧边栏' : '折叠侧边栏'"
+          :title="folded ? '展开侧边栏' : '折叠侧边栏'"
           :aria-expanded="!folded"
-          aria-controls="console-nav"
           @click="toggleFold"
         >
           <PanelLeftClose v-if="!folded" />
           <PanelLeftOpen v-else />
         </button>
-        <div class="mobile-brand mobile-only">
-          <img src="/mark.svg" alt="" />
-          NodeHub
-        </div>
-        <div class="crumb desktop-only">
-          <span>控制台</span>
-          <ChevronRight />
-          <strong>{{ titles[page] }}</strong>
-        </div>
-        <div class="right-tools">
-          <button
-            v-if="page === 'convert'"
-            class="flat guide-action"
-            @click="openDialog('help', '使用帮助')"
-            aria-label="使用帮助"
-          >
-            <CircleHelp />
-            <span>使用帮助</span>
-          </button>
-          <div class="has-menu" v-else-if="data.subs.length">
-            <button class="current" :aria-expanded="menu === 'sub'" @click="toggle('sub')">
-              <Rss />
-              <span>{{ currentSub?.name || '切换订阅' }}</span>
-              <ChevronsUpDown />
+        <button
+          v-if="mobileMenu"
+          class="icon mobile-only close-nav"
+          aria-label="关闭菜单"
+          @click="closeDrawer"
+        >
+          <X />
+        </button>
+      </div>
+      <button
+        class="find-button"
+        @click="openDialog('search', '搜索功能与节点')"
+        aria-label="全局搜索"
+        title="全局搜索"
+      >
+        <Search />
+        <span>快速搜索</span>
+        <kbd class="desktop-only">
+          <Command v-if="mac" />
+          <template v-else>Ctrl</template>
+          K
+        </kbd>
+      </button>
+      <nav aria-label="主要导航">
+        <template v-for="item in items" :key="item.id">
+          <div v-if="item.section" class="nav-section" :class="{ 'dock-entry': item.short }">
+            <span>{{ item.section }}</span>
+          </div>
+          <div class="nav-row" :class="{ 'dock-entry': item.short }">
+            <button
+              class="nav-link"
+              :aria-label="titles[item.id]"
+              :title="titles[item.id]"
+              :aria-current="page === item.id ? 'page' : undefined"
+              @click="go(item.id)"
+            >
+              <component :is="item.icon" />
+              <span>{{ titles[item.id] }}</span>
+              <b v-if="item.id === 'nodes' && data.nodes.length" aria-hidden="true">
+                {{ data.nodes.length }}
+              </b>
+              <b v-if="item.id === 'subscriptions' && data.subs.length" aria-hidden="true">
+                {{ data.subs.length }}
+              </b>
             </button>
-            <div class="menu" v-if="menu === 'sub'">
-              <div class="menu-label">当前订阅</div>
-              <div class="menu-list">
-                <button
-                  v-for="sub in data.subs"
-                  :key="sub.id"
-                  @click="selectSubscription(sub.id)"
-                  :class="{ picked: sub.id === current }"
-                >
-                  <span>{{ sub.name }}</span>
-                  <Check v-if="sub.id === current" />
-                </button>
-              </div>
-              <hr />
-              <button @click="editSub()">
-                <Plus />
-                新建订阅
+            <button
+              v-if="item.id === 'subscriptions' && !data.subs.length && page !== 'subscriptions'"
+              class="icon quick-create"
+              aria-label="快速新建订阅"
+              title="新建订阅"
+              @click="editSub()"
+            >
+              <Plus />
+            </button>
+          </div>
+        </template>
+      </nav>
+      <div class="side-bottom">
+        <div class="build" :title="reachable ? '服务运行中' : '连接中断'" role="status">
+          <i :class="['dot', reachable ? 'good' : 'bad']"></i>
+          <span>{{ reachable ? (session.demo ? '本机演示' : '服务运行中') : '连接中断' }}</span>
+          <small>v{{ session.version }}</small>
+        </div>
+        <div class="side-tools">
+          <div class="has-menu">
+            <button
+              ref="accountButton"
+              class="account"
+              title="管理员菜单"
+              :aria-expanded="menu === 'account'"
+              aria-label="管理员菜单"
+              @click="toggle('account')"
+            >
+              <span class="avatar"><UserRound /></span>
+              <span>管理员</span>
+              <ChevronDown />
+            </button>
+            <div class="menu" v-if="menu === 'account'">
+              <button @click="openSettings()">
+                <Settings />
+                系统设置
+              </button>
+              <button @click="openDialog('help', '使用帮助')">
+                <CircleHelp />
+                使用帮助
+              </button>
+              <button v-if="!session.demo" @click="logout">
+                <LogOut />
+                退出登录
               </button>
             </div>
           </div>
-          <button v-else class="current" @click="editSub()">
-            <Plus />
-            新建订阅
-          </button>
           <button
             class="icon refresh-btn"
             title="刷新"
@@ -466,42 +458,40 @@ function openSettings() {
             <Moon v-if="theme === 'light'" />
             <Sun v-else />
           </button>
-          <span class="divider"></span>
-          <div class="has-menu">
-            <button
-              class="account"
-              :aria-expanded="menu === 'account'"
-              aria-label="管理员菜单"
-              @click="toggle('account')"
-            >
-              <span class="avatar"><UserRound /></span>
-              <span>管理员</span>
-              <ChevronDown />
-            </button>
-            <div class="menu" v-if="menu === 'account'">
-              <button @click="openSettings()">
-                <Settings />
-                系统设置
-              </button>
-              <button v-if="page !== 'convert'" @click="openDialog('help', '使用帮助')">
-                <CircleHelp />
-                使用帮助
-              </button>
-              <button v-if="!session.demo" @click="logout">
-                <LogOut />
-                退出登录
-              </button>
-            </div>
-          </div>
         </div>
-      </header>
-      <main>
+      </div>
+    </aside>
+    <div class="main" :inert="mobileMenu">
+      <main :class="'page-' + page">
+        <KeepAlive :max="1"><Convert v-if="page === 'convert'" :key="conversionKey" /></KeepAlive>
         <Nodes v-if="page === 'nodes'" />
-        <Convert v-else-if="page === 'convert'" />
         <Probes v-else-if="page === 'probes'" />
         <Chains v-else-if="page === 'chains'" />
-        <Library v-else :key="page" />
+        <Library v-else-if="page !== 'convert'" :key="page" />
       </main>
+      <nav class="mobile-tabs" aria-label="常用功能">
+        <a
+          v-for="item in shortcuts"
+          :key="item.id"
+          :href="'#' + item.id"
+          :aria-current="page === item.id ? 'page' : undefined"
+          @click.prevent="go(item.id)"
+        >
+          <component :is="item.icon" />
+          {{ item.short }}
+        </a>
+        <button
+          ref="navButton"
+          aria-label="打开菜单"
+          aria-controls="console-nav"
+          :aria-expanded="mobileMenu"
+          :class="{ active: !shortcuts.some((i) => i.id === page) }"
+          @click="mobileMenu = true"
+        >
+          <Ellipsis />
+          更多
+        </button>
+      </nav>
     </div>
     <DialogHost v-if="dialog" :key="dialog.kind + '-' + dialog.id" />
   </div>

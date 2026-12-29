@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from './PageHeader.vue'
 import { computed, ref, watch } from 'vue'
 import {
   Plus,
@@ -63,28 +64,22 @@ function revoke(id: string) {
 }
 </script>
 <template>
-  <div class="page-head library-heading">
-    <div>
-      <h1>探针中心</h1>
-      <p class="muted">查看 Linux 主机上报的资源用量与最近心跳</p>
-    </div>
-    <div class="actions wrap">
-      <button :class="remaining.length ? 'secondary' : 'primary'" @click="openDialog('server', '登记服务器')">
-        <Server />
-        登记服务器
-      </button>
-      <button
-        class="primary"
-        v-if="remaining.length"
-        @click="openDialog('probe', '接入探针', { id: highlight || remaining[0].id })"
-      >
-        <Plus />
-        接入探针
-      </button>
-    </div>
-  </div>
+  <PageHeader class="heading-probes">
+    <button :class="remaining.length ? 'secondary' : 'primary'" @click="openDialog('server', '登记服务器')">
+      <Server />
+      登记服务器
+    </button>
+    <button
+      class="primary"
+      v-if="remaining.length && (!highlight || !registered(highlight))"
+      @click="openDialog('probe', '接入探针', { id: highlight || remaining[0].id })"
+    >
+      <Plus />
+      接入探针
+    </button>
+  </PageHeader>
   <template v-if="data.servers.length">
-    <div class="probe-summary panel">
+    <div v-if="data.probes.length" class="probe-summary panel">
       <div>
         <span class="symbol"><Radio /></span>
         <span>在线探针</span>
@@ -115,7 +110,7 @@ function revoke(id: string) {
       <span v-else>共 {{ data.servers.length }} 台主机</span>
       <div class="input-wrap">
         <Search />
-        <input type="search" v-model="query" placeholder="搜索名称或主机地址" aria-label="搜索服务器" />
+        <input type="search" v-model="query" placeholder="搜索主机" aria-label="搜索服务器" />
       </div>
       <select v-model="status" aria-label="探针状态">
         <option value="">全部状态</option>
@@ -126,7 +121,12 @@ function revoke(id: string) {
       </select>
     </div>
     <section class="monitor-grid">
-      <article class="tile monitor" v-for="s in list" :key="s.id">
+      <article
+        class="tile monitor"
+        :class="{ unregistered: !registered(s.id) }"
+        v-for="s in list"
+        :key="s.id"
+      >
         <div class="row">
           <span class="symbol"><Server /></span>
           <div>
@@ -150,16 +150,9 @@ function revoke(id: string) {
           </div>
           <small>上次心跳 {{ dateText(s.sample.at, true) }} · 当时已运行 {{ uptime(s.sample.uptime) }}</small>
         </template>
-        <div class="monitor-idle" v-else-if="registered(s.id)">
-          <Radio />
-          <strong>{{ error ? '暂时无法读取心跳' : '等待第一次上报' }}</strong>
-          <small>请检查探针是否已启动，以及主机能否连接面板。</small>
-        </div>
-        <div class="monitor-idle" v-else>
-          <Gauge />
-          <strong>尚未接入探针</strong>
-          <small>在这台主机上启动探针，即可查看资源用量。</small>
-        </div>
+        <small v-else-if="registered(s.id)">
+          {{ error ? '暂时无法读取心跳。' : '等待第一次上报。请检查探针是否已启动并能连接面板。' }}
+        </small>
         <div class="actions">
           <template v-if="registered(s.id)">
             <button
@@ -193,7 +186,11 @@ function revoke(id: string) {
     </section>
     <p class="hint-row">
       <Info />
-      每 30 秒上报一次，90 秒未收到心跳时标为离线。保留每台主机最近 120 次采样。
+      {{
+        data.probes.length
+          ? '每 30 秒上报一次，90 秒未收到心跳时标为离线。每台主机保留最近 120 次采样。'
+          : '在主机上启动探针后，可查看 CPU、内存、磁盘用量和运行时间。'
+      }}
     </p>
   </template>
   <section class="empty setup-empty" v-else>
