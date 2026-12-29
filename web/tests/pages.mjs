@@ -239,6 +239,26 @@ try {
     .setInputFiles({ name: 'too-large.txt', mimeType: 'text/plain', buffer: Buffer.alloc(2097153) })
   await page.getByText(/文件不能超过 2 MiB/).waitFor()
   assert.equal(await input.inputValue(), many)
+  const numbered = many.split('\n')
+  numbered[79] = 'vless://bad@error.example.invalid:443#Invalid'
+  await input.fill(numbered.join('\n'))
+  await click('预览配置')
+  await click('定位输入')
+  assert(
+    await input.evaluate((el) => {
+      const ratio = el.scrollTop / el.scrollHeight
+      return (
+        ratio > 0.4 && ratio < 0.65 && el.value.slice(el.selectionStart, el.selectionEnd).endsWith('#Invalid')
+      )
+    }),
+    'the selected line must be visible in the middle of a long wrapped file',
+  )
+  assert.equal(await page.locator('textarea').count(), 1)
+  await input.fill('invalid-file-without-nodes')
+  await click('预览配置')
+  await page.getByRole('alert').waitFor()
+  assert(await button('下载配置').isDisabled())
+  assert(await button('复制配置').isDisabled())
   await client.selectOption('verge')
   await client.selectOption('singbox')
   await input.fill('socks5://local.example.invalid:1080#Latest')

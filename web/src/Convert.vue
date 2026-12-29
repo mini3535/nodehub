@@ -257,6 +257,7 @@ const blocked = computed(
     waiting.value ||
     missing.value ||
     needsRead.value ||
+    Boolean(error.value && !preview.value) ||
     Boolean(preview.value && (!preview.value.count || (preview.value.invalid && !skip.value))),
 )
 const issues = computed(
@@ -289,8 +290,29 @@ function locateError() {
   if (!area || !errorLine.value) return
   const lines = area.value.split('\n')
   const start = lines.slice(0, errorLine.value - 1).reduce((offset, line) => offset + line.length + 1, 0)
-  area.setSelectionRange(start, start + lines[errorLine.value - 1].length)
+  // A logical line may wrap many times. Measure its actual offset at the
+  // editor's current content width without changing the value or undo history.
+  const measure = document.createElement('textarea')
+  measure.className = area.className
+  measure.setAttribute('aria-hidden', 'true')
+  measure.tabIndex = -1
+  measure.spellcheck = false
+  Object.assign(measure.style, {
+    position: 'fixed',
+    visibility: 'hidden',
+    width: area.clientWidth + 'px',
+    height: '0',
+    minHeight: '0',
+    overflow: 'hidden',
+  })
+  area.after(measure)
+  const emptyHeight = measure.scrollHeight
+  measure.value = area.value.slice(0, start) + 'x'
+  const offset = measure.scrollHeight - emptyHeight
+  measure.remove()
   area.focus({ preventScroll: true })
+  area.setSelectionRange(start, start + lines[errorLine.value - 1].length, 'backward')
+  area.scrollTop = Math.max(0, offset - area.clientHeight / 3)
   area.scrollIntoView({ block: 'center' })
 }
 const conversionError = computed(() => {
