@@ -85,6 +85,9 @@ grep -q '发现已有' "$install_output"
 grep -qx 'NODEHUB_PORT=8787' "$offline_dir/.env"
 printf '%s\n' 'Loopback bind, validation and protection of an existing container or volume passed.'
 
+# Reconfiguration operates on the installed, running application. Restore the
+# container removed above after verifying protection of its persistent volume.
+offline_compose up -d --wait --wait-timeout 60 --pull never
 before_id=$(docker inspect -f '{{.Image}}' "$(docker compose -f "$manifest" ps -q nodehub)")
 nodehub_install --reconfigure --direct "$host_ip" --port 18787 --confirm-ip
 test "$(docker inspect -f '{{.Image}}' "$(docker compose -f "$manifest" ps -q nodehub)")" = "$before_id"
