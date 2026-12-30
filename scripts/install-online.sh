@@ -605,8 +605,8 @@ access_menu() {
 
 # TLS local checks connect to this server while retaining the certificate name.
 nodehub_probe_curl() {
-    if [ -n "$probe_resolve" ]; then curl --resolve "$probe_resolve" "$@"
-    else curl "$@"; fi
+    if [ -n "$probe_resolve" ]; then curl -q --resolve "$probe_resolve" "$@"
+    else curl -q "$@"; fi
 }
 probe_local() {
     case "$entry" in

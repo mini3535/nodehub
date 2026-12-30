@@ -604,6 +604,7 @@ esac
         self.assertIn('--network none',(self.root/'docker.trace').read_text())
         self.assertIn('--prepare-tls',(self.root/'docker.trace').read_text())
         self.assertIn('--resolve panel.example.org:18443:127.0.0.1',(self.root/'curl.log').read_text())
+        self.assertTrue(any(line.startswith('-q --resolve panel.example.org:18443:127.0.0.1') for line in (self.root/'curl.log').read_text().splitlines()))
         self.assertNotIn('fixture private key',out)
 
     def test_native_tls_menu_conflict(self):
