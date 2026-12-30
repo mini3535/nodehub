@@ -563,7 +563,7 @@ probe() {
     ' "$work/headers" || return 1
     marker=$(LC_ALL=C awk '{sub(/\r$/, "")} tolower($1)=="x-nodehub-instance:" && NF==2 {print $2}' "$work/headers")
     if [ "$1" = "http://127.0.0.1:$port" ]; then
-        case "$version" in
+        case "${expected_version:-$version}" in
             0.1.1|0.1.2|0.1.3) : ;;
             *) printf '%s\n' "$marker" | grep -Eq '^[0-9a-f]{32}$' || return 1 ;;
         esac

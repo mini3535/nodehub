@@ -79,7 +79,7 @@ case "$*" in
     done ;;
 esac
 case "$*" in
-    *http://127.0.0.1:*) V=$LOCAL_V; HTTP=$LOCAL_HTTP; TITLE=NodeHub; MARKER=0123456789abcdef0123456789abcdef ;;
+    *http://127.0.0.1:*) V=$LOCAL_V; HTTP=$LOCAL_HTTP; TITLE=NodeHub; MARKER=${LOCAL_MARKER-0123456789abcdef0123456789abcdef} ;;
     *) test -z "$REMOTE_RC" || exit "$REMOTE_RC"; TITLE=${TITLE:-NodeHub} ;;
 esac
 while [ "$#" -gt 0 ]; do
@@ -386,9 +386,11 @@ esac
     def test_local_failure_rollback(self):
         env = self.deployment()
         before = env.read_bytes()
-        out = self.install('--upgrade','--local','--port','18889', LOCAL_HTTP='404',rc=1)
-        self.assertIn('还原原配置',out)
-        self.assertEqual(env.read_bytes(),before)
+        for failure in [dict(LOCAL_HTTP='404'), dict(LOCAL_MARKER='')]:
+            with self.subTest(failure=failure):
+                out = self.install('--upgrade','--local','--port','18889',rc=1,**failure)
+                self.assertIn('还原原配置',out)
+                self.assertEqual(env.read_bytes(),before)
 
     def test_funnel_conflicts(self):
         for config in ['{"TCP":{"443":{"HTTPS":true}}}', '{"Web":{"a:443":{}}}',
@@ -474,6 +476,14 @@ esac
         self.assertNotIn('github.com',(env.parent/'curl.log').read_text())
         self.assertIn('PUBLIC_BASE_URL=https://sub.example.org',env.read_text())
         self.assertIn('nodehub-data',manifest.read_text())
+        # Releases before v0.1.4 did not emit a process marker. Use the
+        # installed version when checking a configuration-only operation.
+        manifest.write_text(COMPOSE.read_text().replace('nodehub:'+VERSION,'nodehub:0.1.3'))
+        saved = manifest.read_bytes()
+        out = self.install('--reconfigure','--direct','panel.example.org','--port','4857','--confirm-ip',
+                           V='0.1.3',LOCAL_V='0.1.3',LOCAL_MARKER='',IMAGE_REF='ghcr.io/mini3535/nodehub:0.1.3')
+        self.assertIn('保留应用 v0.1.3',out)
+        self.assertEqual(manifest.read_bytes(),saved)
 
     def test_reconfigure_noop_and_image_change(self):
         env = self.deployment()
