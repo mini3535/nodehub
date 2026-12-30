@@ -16,6 +16,14 @@ VERSION = COMPOSE.read_text().split('nodehub:')[-1].split()[0]
 FUNNEL = ['--funnel', '--confirm-funnel']
 
 
+def release_manifest(version):
+    text = COMPOSE.read_text().replace('nodehub:'+VERSION, 'nodehub:'+version)
+    if tuple(map(int,version.split('.'))) < (0,1,12):
+        text = text.replace('      - type: bind\n        source: "${NODEHUB_TLS_DIR:-./tls}"\n        target: /tls\n        read_only: true\n', '')
+        text = ''.join(line for line in text.splitlines(keepends=True) if not line.lstrip().startswith(('TLS_CERT_FILE:', 'TLS_KEY_FILE:', 'TLS_HOSTNAME:')))
+    return text
+
+
 class Installer(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -52,6 +60,7 @@ case "$*" in
     'inspect '*PortBindings*) echo "${BINDING:-127.0.0.1:8969}" ;;
     'inspect '*COOKIE_SECURE*) echo COOKIE_SECURE="${LIVE_SECURE:-true}" ;;
     'inspect '*) echo "nodehub ${IMAGE_REF:-ghcr.io/mini3535/nodehub:0.1.2} $MOUNT" ;;
+    'run --rm '*'-tls-name '*) exit "${TLS_CHECK_RC:-0}" ;;
     'load -i '*) test -s "$3"; exit "${LOAD_RC:-0}" ;;
     'image inspect '*'.Id}}'*) echo "${LOCAL_IMAGE_ID:-sha256:installed}" ;;
     *' config --images') echo "${IMAGE_REF:-ghcr.io/mini3535/nodehub:0.1.2}" ;;
@@ -79,7 +88,7 @@ case "$*" in
     done ;;
 esac
 case "$*" in
-    *http://127.0.0.1:*) V=$LOCAL_V; HTTP=$LOCAL_HTTP; TITLE=NodeHub; MARKER=${LOCAL_MARKER-0123456789abcdef0123456789abcdef} ;;
+    *http://127.0.0.1:*|*--resolve*) V=$LOCAL_V; HTTP=$LOCAL_HTTP; TITLE=NodeHub; MARKER=${LOCAL_MARKER-0123456789abcdef0123456789abcdef} ;;
     *) test -z "$REMOTE_RC" || exit "$REMOTE_RC"; TITLE=${TITLE:-NodeHub} ;;
 esac
 while [ "$#" -gt 0 ]; do
@@ -237,7 +246,7 @@ esac
 
     def test_menu_direct_retry_and_create_directory(self):
         directory = self.root / 'my nodehub'
-        out = self.install(str(directory), answers='3\n192.0.2.1\n0\n80\n443\n8969\nyes', LISTEN='80 443 8787')
+        out = self.install(str(directory), answers='1\n192.0.2.1\n0\n80\n443\n8969\nyes', LISTEN='80 443 8787')
         self.assertIn('端口 80 已被占用', out)
         self.assertIn('端口 443 已被占用', out)
         self.assertIn('[8788]', out)
@@ -260,20 +269,20 @@ esac
         offline = self.offline()
         self.assertEqual(offline.read_bytes().replace(b'\noffline=true\n', b'\noffline=false\n'), SCRIPT.read_bytes())
         for script in (SCRIPT, offline):
-            out = self.install(script=script, answers='4\nq')
-            for label in ('1. 对接已有 HTTPS 反代', '2. 免自有域名 HTTPS', '3. 直接打开网站', 'q. 返回并退出'):
+            out = self.install(script=script, answers='9\nq')
+            for label in ('1. IP 或域名 + HTTP 端口', '2. 已有 HTTPS 反代', '3. 独立 HTTPS 端口', '4. 免自有域名 HTTPS', 'q. 返回并退出'):
                 self.assertIn(label, out)
-            for label in ('4. ', '0. 保持', '选择访问方式 [4]', '仅服务器本机'):
+            for label in ('5. ', '0. 保持', '选择访问方式 [4]', '仅服务器本机'):
                 self.assertNotIn(label, out)
             self.assertIn('请选择菜单中列出的选项', out)
-            self.install(script=script, answers='3\nq')
-            self.install(script=script, answers='1\npanel.example.org\nq')
+            self.install(script=script, answers='1\nq')
+            self.install(script=script, answers='2\npanel.example.org\nq')
         self.assertFalse(list(self.root.rglob('.env')))
         self.assertFalse(list(self.root.rglob('curl.log')))
 
     def test_offline_menu_and_reconfigure(self):
         script = self.offline()
-        out = self.install(script=script, answers='3\n192.0.2.1\n80\n443\n8969\nyes', LISTEN='80 443 8787')
+        out = self.install(script=script, answers='1\n192.0.2.1\n80\n443\n8969\nyes', LISTEN='80 443 8787')
         self.assertIn('http://192.0.2.1:8969/', out)
         project = self.root / 'nodehub'
         self.assertEqual((project / 'compose.yaml').read_bytes(), (ROOT/'compose.yaml').read_bytes())
@@ -285,7 +294,7 @@ esac
         self.assertNotIn(' pull', trace)
         self.assertNotIn('github.com', (project/'curl.log').read_text())
         env = self.deployment()
-        out = self.install(script=script, answers='c\n1\npanel.example.org\n8443\n8969')
+        out = self.install(script=script, answers='c\n2\npanel.example.org\n8443\n8969')
         self.assertIn('https://panel.example.org:8443/', out)
         self.assertIn('PUBLIC_BASE_URL=https://sub.example.org', env.read_text())
         self.assertEqual((env.parent/'compose.yaml').read_bytes(), COMPOSE.read_bytes())
@@ -326,7 +335,7 @@ esac
 
     def test_menu_reconfigure_and_lookup(self):
         env = self.deployment()
-        out = self.install(answers='c\n3\n192.0.2.1\n\nyes', LISTEN='80 443 8969')
+        out = self.install(answers='c\n1\n192.0.2.1\n\nyes', LISTEN='80 443 8969')
         self.assertIn('http://192.0.2.1:8969/', out)
         self.assertIn('COOKIE_SECURE=false', env.read_text())
         self.assertIn('NODEHUB_BIND=0.0.0.0', env.read_text())
@@ -343,7 +352,7 @@ esac
 
     def test_menu_custom_https(self):
         env = self.deployment()
-        out = self.install(answers='c\n1\npanel.example.org\n8443\n8443\n8969', LISTEN='80 443 8443 8969')
+        out = self.install(answers='c\n2\npanel.example.org\n8443\n8443\n8969', LISTEN='80 443 8443 8969')
         self.assertIn('必须不同', out)
         self.assertIn('在浏览器打开 https://panel.example.org:8443/', out)
         self.assertIn('NODEHUB_PORT=8969', env.read_text())
@@ -376,7 +385,7 @@ esac
         env = self.deployment()
         before = env.read_bytes()
         self.install(answers='q')
-        self.install(answers='c\n3\n192.0.2.1\n8969\nno', rc=1)
+        self.install(answers='c\n1\n192.0.2.1\n8969\nno', rc=1)
         for args in [['--upgrade','--domain','panel.example.org','--https-port','65536'],
                      ['--upgrade','--local','--https-port','8969'], ['--status','--port','8969']]:
             self.install(*args,rc=1)
@@ -462,7 +471,7 @@ esac
     def test_reconfigure_preserves_installed_version(self):
         env = self.deployment()
         manifest = env.parent/'compose.yaml'
-        manifest.write_text(COMPOSE.read_text().replace('nodehub:'+VERSION,'nodehub:0.1.10'))
+        manifest.write_text(release_manifest('0.1.10'))
         saved = manifest.read_bytes()
         out = self.install('--reconfigure','--direct','panel.example.org','--port','4856','--confirm-ip',
                            V='0.1.10',LOCAL_V='0.1.10',IMAGE_REF='ghcr.io/mini3535/nodehub:0.1.10')
@@ -478,7 +487,7 @@ esac
         self.assertIn('nodehub-data',manifest.read_text())
         # Releases before v0.1.4 did not emit a process marker. Use the
         # installed version when checking a configuration-only operation.
-        manifest.write_text(COMPOSE.read_text().replace('nodehub:'+VERSION,'nodehub:0.1.3'))
+        manifest.write_text(release_manifest('0.1.3'))
         saved = manifest.read_bytes()
         out = self.install('--reconfigure','--direct','panel.example.org','--port','4857','--confirm-ip',
                            V='0.1.3',LOCAL_V='0.1.3',LOCAL_MARKER='',IMAGE_REF='ghcr.io/mini3535/nodehub:0.1.3')
@@ -511,7 +520,7 @@ esac
         for rc,detail in [('6','域名无法解析'),('7','没有接受连接'),('28','连接超时'),('35','TLS 握手失败'),('60','证书不受信任')]:
             out = self.install('--diagnose',REMOTE_RC=rc,rc=2)
             self.assertIn(detail,out)
-            self.assertIn('c → 3',out)
+            self.assertIn('c → 1',out)
             self.assertNotIn('在浏览器打开',out)
         self.assertNotIn(' up -d',(self.root/'docker.trace').read_text())
 
@@ -569,12 +578,110 @@ esac
 
     def test_resume_preserved_volume_without_container(self):
         volume = 'nodehub_nodehub-data'
-        out = self.install(answers='u\nc\n3\npanel.example.org\n8969\nyes',
+        out = self.install(answers='u\nc\n1\npanel.example.org\n8969\nyes',
                            VOLUME=volume,LABELED=volume)
         self.assertIn('仅发现保留的数据卷',out)
         self.assertIn('http://panel.example.org:8969/',out)
         self.assertIn('升级完成',out)
         self.assertIn('NODEHUB_PORT=8969',(self.root/'.env').read_text())
+
+
+
+    def tls_files(self):
+        cert,key = self.root/'fullchain.pem',self.root/'private.pem'
+        cert.write_text('fixture certificate')
+        key.write_text('fixture private key')
+        return ['--tls-cert',str(cert),'--tls-key',str(key)]
+
+    def test_native_tls_and_port(self):
+        out = self.install('--tls','https://panel.example.org:18443/',*self.tls_files())
+        self.assertIn('https://panel.example.org:18443/',out)
+        settings = (self.root/'.env').read_text()
+        for entry in ['NODEHUB_BIND=0.0.0.0','NODEHUB_PORT=18443','COOKIE_SECURE=true','TLS_HOSTNAME=panel.example.org','TLS_CERT_FILE=/tls/cert.pem']:
+            self.assertIn(entry,settings)
+        folder = settings.split('NODEHUB_TLS_DIR=')[1].splitlines()[0]
+        self.assertEqual((self.root/folder/'key.pem').read_text(),'fixture private key')
+        self.assertIn('--network none',(self.root/'docker.trace').read_text())
+        self.assertIn('--prepare-tls',(self.root/'docker.trace').read_text())
+        self.assertIn('--resolve panel.example.org:18443:127.0.0.1',(self.root/'curl.log').read_text())
+        self.assertNotIn('fixture private key',out)
+
+    def test_native_tls_menu_conflict(self):
+        files = self.tls_files()
+        out = self.install(answers='3\npanel.example.org\n'+files[1]+'\n'+files[3]+'\n80\n443\n18443',LISTEN='80 443 8787')
+        self.assertIn('80 已被占用',out)
+        self.assertIn('443 已被占用',out)
+        self.assertIn('https://panel.example.org:18443/',out)
+
+    def test_native_tls_validation_preserves_live_settings(self):
+        env = self.deployment();saved=env.read_bytes()
+        self.install('--reconfigure','--tls','panel.example.org:18443',*self.tls_files(),TLS_CHECK_RC='1',rc=1)
+        self.assertEqual(saved,env.read_bytes())
+        trace=(self.root/'docker.trace').read_text()
+        self.assertNotIn(' up -d',trace)
+        self.assertNotIn(' pull',trace)
+        self.install('--reconfigure','--tls','panel.example.org:18443',*self.tls_files(),V='0.1.11',IMAGE_REF='ghcr.io/mini3535/nodehub:0.1.11',rc=1)
+        self.assertEqual(saved,env.read_bytes())
+        self.install('--reconfigure','--tls','panel.example.org:18443','--port','19443',*self.tls_files(),rc=1)
+        self.assertEqual(saved,env.read_bytes())
+
+    def test_native_tls_rejects_ambiguous_arguments(self):
+        env = self.deployment()
+        saved = env.read_bytes()
+        files = self.tls_files()
+        for args in [ ['--update', *files], ['--status', *files],
+                      ['--reconfigure', '--domain', 'panel.example.org', *files],
+                      ['--reconfigure', '--tls', 'panel.example.org', '--tls-cert', files[1]],
+                      ['--reconfigure', '--tls', 'panel.example.org', *files, '--tls-key', files[3]] ]:
+            self.install(*args,rc=1)
+            self.assertEqual(saved,env.read_bytes())
+        self.assertNotIn(' up -d',(self.root/'docker.trace').read_text())
+
+    def test_native_tls_preserve_renew_and_switch(self):
+        env=self.deployment()
+        args=self.tls_files()
+        self.install('--reconfigure','--tls','panel.example.org:18443',*args)
+        self.env.update(BINDING='0.0.0.0:18443',LIVE_SECURE='true',IMAGE_REF='ghcr.io/mini3535/nodehub:'+VERSION)
+        first=env.read_bytes()
+        self.assertIn('PUBLIC_BASE_URL=https://sub.example.org',env.read_text())
+        self.install('--status')
+        self.install('--reconfigure')
+        self.assertEqual(first,env.read_bytes())
+        self.install('--reconfigure','--port','19443')
+        self.assertIn('NODEHUB_HTTPS_PORT=19443',env.read_text())
+        self.env['BINDING']='0.0.0.0:19443'
+        self.install('--reconfigure',*args)
+        self.assertNotEqual(first,env.read_bytes())
+        saved=env.read_bytes()
+        self.install('--upgrade')
+        self.assertEqual(saved,env.read_bytes())
+        self.install('--reconfigure','--direct','192.0.2.10:8969','--confirm-ip')
+        self.assertNotIn('TLS_CERT_FILE',env.read_text())
+        self.assertIn('COOKIE_SECURE=false',env.read_text())
+
+    def test_legacy_shortcut_is_migrated(self):
+        self.deployment()
+        launcher=self.root/'nodehub.sh'
+        launcher.write_bytes(SCRIPT.read_bytes())
+        folder=self.root/'.local/bin';folder.mkdir(parents=True)
+        legacy=folder/'nh'
+        legacy.write_text('#!/bin/sh\nexec sh "$HOME/nodehub.sh" "$@"\n')
+        legacy.chmod(0o700)
+        self.install('--status',script=launcher)
+        self.assertIn('nodehub-managed-launcher-v1',legacy.read_text())
+        self.assertFalse((folder/'nhub').exists())
+        launcher.unlink()
+        self.install('--status',script=legacy)
+
+    def test_stable_bootstrap_validates_and_opens_manager(self):
+        env=self.deployment();saved=env.read_bytes()
+        launcher=ROOT/'install.sh'
+        self.install('--status',script=launcher,UPDATE_SCRIPT=str(SCRIPT),UPDATE_SHA='0'*64,rc=1)
+        self.assertEqual(saved,env.read_bytes())
+        out=self.install('--status',script=launcher,UPDATE_SCRIPT=str(SCRIPT),UPDATE_SHA=hashlib.sha256(SCRIPT.read_bytes()).hexdigest())
+        self.assertIn('已校验 NodeHub',out)
+        self.assertIn('正在运行',out)
+        self.assertEqual(saved,env.read_bytes())
 
 
 if __name__ == '__main__':

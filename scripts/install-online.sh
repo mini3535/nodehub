@@ -2,12 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.11
+version=0.1.12
 # The ZIP build changes only the image source. Both editions use this menu.
 offline=false
 bundle=
-compose_sha256=717196d165dcbbb425e6c8c7f47a2c8f004b7e606c2186baf0ab7d15b62fa08e
-offline_sha256=ca8bee590978190ed4427a21f6ea59578fa09df3cda6e236d08ea18e7c1c1b87
+compose_sha256=58c5371dba9fd428bb3a59032e9b73ad4a484c955e27036517a7d1d24019399a
+offline_sha256=e190b5e724636c2f26dfb2c2167c701087e27be838751105df2f14dab3f0806a
 project=nodehub
 mode=
 host=
@@ -28,6 +28,11 @@ locked=false
 upgrade=false
 reconfigure=false
 update=false
+tls_cert_source=
+tls_key_source=
+tls_dir=
+new_tls_dir=
+probe_resolve=
 installed_version=
 expected_version=
 existing=false
@@ -49,6 +54,9 @@ NodeHub 服务器管理菜单。请在 Linux 服务器上运行。
   --diagnose             检查服务与入口，提供故障提示
   --direct 地址          通过域名或 IPv4 和自选端口直接访问 HTTP
   --domain 网址          对接已有 HTTPS 反代，可粘贴完整网址
+  --tls 网址             独立 HTTPS，使用自备有效证书和空闲端口
+  --tls-cert 文件        PEM 完整证书链文件，不上传到第三方
+  --tls-key 文件         对应的无密码 PEM 私钥文件
   --https-port 端口      已有反代的浏览器 HTTPS 端口，默认 443
   --status               检查已安装服务和保存的网址，不重新部署
   --ip 服务器IPv4        明文 HTTP，仅供已限制来源的可信网络使用
@@ -101,10 +109,20 @@ confirm() {
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -h|--help) action_help; exit 0 ;;
-        --ip|--domain|--direct)
+        --ip|--domain|--direct|--tls)
             [ "$#" -ge 2 ] || fail "$1 缺少地址。"
             choose_mode "${1#--}"
             host=$2
+            shift ;;
+        --tls-cert|--tls-key)
+            [ "$#" -ge 2 ] || fail "$1 缺少文件路径。"
+            if [ "$1" = --tls-cert ]; then
+                [ -z "$tls_cert_source" ] || fail '--tls-cert 不能重复。'
+                tls_cert_source=$2
+            else
+                [ -z "$tls_key_source" ] || fail '--tls-key 不能重复。'
+                tls_key_source=$2
+            fi
             shift ;;
         --local|--funnel) choose_mode "${1#--}" ;;
         --port)
@@ -169,12 +187,22 @@ normalize_direct() {
     if [ -n "$address_port" ]; then port=$address_port; port_set=true; fi
     host=$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')
 }
-[ "$mode" != domain ] || normalize_domain || fail '请输入 HTTPS 域名或完整根网址，不能包含路径、密码或冲突的端口。'
+{ [ "$mode" != domain ] && [ "$mode" != tls ]; } || normalize_domain || fail '请输入 HTTPS 域名或完整根网址，不能包含路径、密码或冲突的端口。'
 [ "$mode" != direct ] || normalize_direct || fail '请输入 IPv4、域名或 http://地址:端口/。'
 [ "$reconfigure" = false ] || { [ "$upgrade" = false ] && [ "$update" = false ]; } || fail '修改入口与应用升级请分开执行。'
 [ "$update" = false ] || { [ "$upgrade" = false ] && [ -z "$mode" ] && [ "$port_set" = false ] &&
-    [ "$https_set" = false ] && [ "$funnel_port_set" = false ] && [ "$ip_confirmed" = false ] && [ "$funnel_confirmed" = false ]; } || fail '--update 不接受入口或版本参数。'
+    [ "$https_set" = false ] && [ "$funnel_port_set" = false ] && [ "$ip_confirmed" = false ] && [ "$funnel_confirmed" = false ] && [ -z "$tls_cert_source$tls_key_source" ]; } || fail '--update 不接受入口或版本参数。'
 
+# Resolve CLI paths before changing to the installed project directory.
+resolve_certificate_sources() {
+    [ -n "$tls_cert_source$tls_key_source" ] || return 0
+    [ -n "$tls_cert_source" ] && [ -n "$tls_key_source" ] || fail '请同时提供证书和私钥。'
+    [ -f "$tls_cert_source" ] && [ -r "$tls_cert_source" ] && [ -f "$tls_key_source" ] && [ -r "$tls_key_source" ] || fail '无法读取证书或私钥文件。'
+    tls_cert_source=$(readlink -f "$tls_cert_source") || fail '无法定位证书文件。'
+    tls_key_source=$(readlink -f "$tls_key_source") || fail '无法定位私钥文件。'
+    [ "$(wc -c < "$tls_cert_source")" -le 524288 ] && [ "$(wc -c < "$tls_key_source")" -le 65536 ] || fail '证书或私钥文件过大。'
+}
+resolve_certificate_sources
 [ "$(uname -s)" = Linux ] || fail '请在部署 NodeHub 的 Linux 服务器上打开菜单。'
 need docker
 need curl
@@ -183,7 +211,7 @@ if [ -n "$action" ]; then
     [ -z "$mode" ] && [ "$port_set" = false ] && [ "$https_set" = false ] &&
         [ "$funnel_port_set" = false ] && [ "$upgrade" = false ] &&
         [ "$ip_confirmed" = false ] && [ "$funnel_confirmed" = false ] &&
-        [ "$reconfigure" = false ] && [ "$update" = false ] || fail '--status 不接受部署参数。'
+        [ "$reconfigure" = false ] && [ "$update" = false ] && [ -z "$tls_cert_source$tls_key_source" ] || fail '--status 不接受部署参数。'
 fi
 # Only use the Docker Engine on this server. Ignore custom Compose settings.
 [ -z "${DOCKER_HOST:-}" ] || fail '请取消 DOCKER_HOST 并使用服务器本机 Docker context。'
@@ -200,7 +228,7 @@ case "$engine_major" in ''|*[!0-9]*) fail '无法识别 Docker Engine 版本。'
 [ "$engine_major" -ge 28 ] || fail '请使用 Docker Engine 28 或更高版本。'
 nodehub_docker compose version >/dev/null || fail '请安装 Docker Compose 插件。'
 [ -z "${COMPOSE_PROJECT_NAME:-}${COMPOSE_FILE:-}" ] || fail '请先取消自定义 COMPOSE_PROJECT_NAME 和 COMPOSE_FILE。'
-if [ -n "${NODEHUB_BIND+x}${NODEHUB_PORT+x}${COOKIE_SECURE+x}${PUBLIC_BASE_URL+x}${COMPOSE_ENV_FILES+x}${COMPOSE_DISABLE_ENV_FILE+x}" ]; then
+if [ -n "${NODEHUB_BIND+x}${NODEHUB_PORT+x}${COOKIE_SECURE+x}${PUBLIC_BASE_URL+x}${COMPOSE_ENV_FILES+x}${COMPOSE_DISABLE_ENV_FILE+x}${NODEHUB_TLS_DIR+x}${TLS_CERT_FILE+x}${TLS_KEY_FILE+x}${TLS_HOSTNAME+x}" ]; then
     fail '请先取消已导出的 NodeHub 访问变量和自定义 Compose 环境文件，避免覆盖 .env。'
 fi
 nodehub_compose() { nodehub_docker compose --env-file .env --project-name "$project" --file "$manifest" "$@"; }
@@ -210,6 +238,8 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        717196d165dcbbb425e6c8c7f47a2c8f004b7e606c2186baf0ab7d15b62fa08e|\
+        ca8bee590978190ed4427a21f6ea59578fa09df3cda6e236d08ea18e7c1c1b87|\
         ed3589647921e9867f45527bd52a12baa50d39a6a00dc948a6613d6f878430b8|\
         0b0aa8e41a7bee5ea4ec5b331e41db2058f56b793e3bb48eeeb508bfdb1bd334|\
         c29013e59ff9397fdad7eeba9cb55ecd0ec40502f5b61db9982faca0b02824ae|\
@@ -251,7 +281,7 @@ inspect_project() {
     fi
     if [ -n "$containers" ]; then
         case "$containers" in *[!0-9a-f]*) fail '已有多个项目容器，未修改。' ;; esac
-        info=$(nodehub_docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{range .Mounts}}{{.Name}}:{{.Destination}}{{end}}' "$containers")
+        info=$(nodehub_docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}:{{.Destination}}{{end}}{{end}}' "$containers")
         # Accept released patch versions in this minor line, including this build.
         # Derive the upper bound from the menu version on every upgrade/status check.
         printf '%s\n' "$info" | awk -v current="$version" '
@@ -276,11 +306,15 @@ if [ -z "$directory" ] && { [ "$offline" = true ] || [ "$launcher" = "${HOME:-}/
     directory=$HOME/nodehub
 fi
 if [ -n "$directory" ]; then
-    if [ ! -d "$directory" ]; then
-        [ -z "$action" ] || fail '项目目录不存在。'
-        (umask 077; mkdir -p "$directory")
+    if [ ! -d "$directory" ] && [ -n "$action" ]; then
+        inspect_project
+        [ -n "$containers" ] || fail '项目目录不存在，且未找到已安装容器。'
+    else
+        if [ ! -d "$directory" ]; then
+            (umask 077; mkdir -p "$directory")
+        fi
+        cd -P "$directory" || fail '无法进入项目目录。'
     fi
-    cd -P "$directory" || fail '无法进入项目目录。'
 fi
 inspect_project
 initial=$identity
@@ -314,7 +348,7 @@ check_files() {
     if [ -e .env ] || [ -L .env ]; then
         [ "$existing" = true ] && [ -f .env ] && [ ! -L .env ] && LC_ALL=C awk '
             /^[[:space:]]*(#|$)/ {next}
-            /^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|PUBLIC_BASE_URL|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT)=[^[:space:]$]*$/ {
+            /^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|PUBLIC_BASE_URL|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT|NODEHUB_TLS_DIR|TLS_CERT_FILE|TLS_KEY_FILE|TLS_HOSTNAME)=[^[:space:]$]*$/ {
                 split($0,a,"="); if (++seen[a[1]]==1) next
             }
             {exit 1}' .env || fail '已有 .env 含非标准设置或归属不明，请手动合并。'
@@ -387,6 +421,7 @@ choose_port() {
         done
     fi
     case "$mode" in
+        tls) label='独立 HTTPS 的浏览器端口（例如 18443）' ;;
         ip|direct) label='浏览器直连端口（例如 8969）' ;;
         domain) label='NodeHub 本机端口，供反代连接' ;;
         *) label='NodeHub 本机端口' ;;
@@ -410,6 +445,9 @@ load_entry() {
     previous_mode=$(setting NODEHUB_ENTRY)
     previous_host=$(setting NODEHUB_HOST)
     previous_https=$(setting NODEHUB_HTTPS_PORT)
+    previous_tls_dir=$(setting NODEHUB_TLS_DIR)
+    case "$previous_tls_dir" in ''|./tls|.nodehub-tls.[a-zA-Z0-9]*|./.nodehub-tls.[a-zA-Z0-9]*) ;; *) fail '请核对证书目录设置。' ;; esac
+    case "$previous_tls_dir" in *[!a-zA-Z0-9./-]*|*..*) fail '证书目录必须是项目内的受管目录。' ;; esac
     previous_port=$(setting NODEHUB_PORT)
     previous_port=${previous_port:-8787}
     previous_bind=$(setting NODEHUB_BIND)
@@ -434,6 +472,10 @@ load_entry() {
             if [ "$previous_mode" = funnel ]; then
                 case "$previous_host:$previous_https" in *.*.ts.net:443|*.*.ts.net:8443|*.*.ts.net:10000) ;; *) fail '请核对原 Funnel 入口。' ;; esac
             fi ;;
+        tls:0.0.0.0:true)
+            valid_domain "$previous_host" && valid_port "$previous_https" && [ "$previous_https" = "$previous_port" ] &&
+                [ -n "$previous_tls_dir" ] && [ "$(setting TLS_CERT_FILE)" = /tls/cert.pem ] &&
+                [ "$(setting TLS_KEY_FILE)" = /tls/key.pem ] && [ "$(setting TLS_HOSTNAME)" = "$previous_host" ] || fail '请核对保存的独立 HTTPS 配置。' ;;
         ip:0.0.0.0:false) valid_ipv4 "$previous_host" || fail '请核对保存的 IP 地址。' ;;
         direct:0.0.0.0:false) valid_ipv4 "$previous_host" || valid_domain "$previous_host" || fail '请核对保存的直连地址。' ;;
         *:127.0.0.1:false) previous_mode=local; previous_host=; previous_https= ;;
@@ -444,7 +486,7 @@ load_entry() {
 previous_origin() {
     host=$previous_host
     case "$previous_mode" in
-        domain|funnel) https_origin "$previous_https" ;;
+        domain|funnel|tls) https_origin "$previous_https" ;;
         ip|direct) origin="http://$host:$port" ;;
         local) origin="http://127.0.0.1:$port" ;;
         *) origin= ;;
@@ -453,7 +495,7 @@ previous_origin() {
 show_existing() {
     printf '当前映射  %s:%s → 容器 8787\n' "$previous_bind" "$previous_port"
     case "$previous_mode" in
-        unknown) printf '%s\n' '尚未保存管理网址，选 1、2 或 3 设置浏览器入口。' ;;
+        unknown) printf '%s\n' '尚未保存管理网址，选 c 设置浏览器入口。' ;;
         *)
             (port=$previous_port; previous_origin; printf '上次配置  %s/\n' "$origin") ;;
     esac
@@ -490,24 +532,31 @@ access_menu() {
         if port_taken "$common_port"; then printf '端口 %s 已被占用，可使用其他空闲端口。\n' "$common_port" >&2; fi
     done
     printf '%s\n' '' '选择浏览器访问方式' \
-        '  3. 直接打开网站 · IP 或域名 + 自选端口，HTTP' \
-        '  1. 对接已有 HTTPS 反代 · 需先配置证书和转发' \
-        '  2. 免自有域名 HTTPS · Tailscale Funnel，需账号授权' '  q. 返回并退出' >&2
+        '  1. IP 或域名 + HTTP 端口 · 无需证书，仅供可信网络' \
+        '  2. 已有 HTTPS 反代 · 宝塔、1Panel、Nginx 或 Caddy' \
+        '  3. 独立 HTTPS 端口 · 自备有效证书和私钥，端口可改' \
+        '  4. 免自有域名 HTTPS · Tailscale Funnel，需账号授权' '  q. 返回并退出' >&2
     while :; do
         ask '选择访问方式 [q]。 '
         case "${answer:-q}" in
-            1) mode=domain; break ;;
-            2) mode=funnel; break ;;
-            3) mode=direct; break ;;
+            1) mode=direct; break ;;
+            2) mode=domain; break ;;
+            3) mode=tls; break ;;
+            4) mode=funnel; break ;;
             q) exit 0 ;;
             *) printf '%s\n' '请选择菜单中列出的选项。' >&2 ;;
         esac
     done
-    if [ "$mode" = domain ]; then
+    if [ "$mode" = domain ] || [ "$mode" = tls ]; then
+      if [ "$mode" = domain ]; then
         printf '%s\n' '需要已配置的 HTTPS 站点。这里只对接反代，不会签发证书或创建站点。' \
             '宿主机反代可用 127.0.0.1。容器反代须共享网络，不能用自身的 127.0.0.1。' >&2
+      else
+        printf '%s\n' 'NodeHub 将直接提供 HTTPS，不占用其他网站端口。请提供服务器上的有效证书链和私钥路径。' \
+            '证书需包含此域名且尚未过期。不会自动申请证书，也不接受跳过证书验证。' >&2
+      fi
         suggested_host=
-        if [ "$previous_mode" = domain ]; then
+        if [ "$previous_mode" = "$mode" ]; then
             suggested_host=$previous_host
             if [ "$previous_https" != 443 ]; then suggested_host="$suggested_host:$previous_https"; fi
             https_port=$previous_https
@@ -518,12 +567,20 @@ access_menu() {
             if normalize_domain; then break; fi
             printf '%s\n' '可填写 https://panel.example.org:8443/，只支持根路径。' >&2
         done
-        if [ "$https_set" = false ]; then
+        if [ "$mode" = domain ] && [ "$https_set" = false ]; then
             while :; do
                 ask "浏览器 HTTPS 端口 [$https_port]。 "
                 if valid_port "${answer:-$https_port}"; then https_port=${answer:-$https_port}; break; fi
                 printf '%s\n' '端口必须为 1 到 65535 的整数。' >&2
             done
+        fi
+        if [ "$mode" = tls ]; then
+            ask 'PEM 完整证书链文件路径。 '
+            tls_cert_source=$answer
+            ask 'PEM 私钥文件路径（无密码）。 '
+            tls_key_source=$answer
+            [ -n "$tls_cert_source$tls_key_source" ] || fail '独立 HTTPS 需要证书和私钥。'
+            resolve_certificate_sources
         fi
     elif [ "$mode" = direct ]; then
         suggested_host=
@@ -546,12 +603,25 @@ access_menu() {
     fi
 }
 
+# TLS local checks connect to this server while retaining the certificate name.
+nodehub_probe_curl() {
+    if [ -n "$probe_resolve" ]; then curl --resolve "$probe_resolve" "$@"
+    else curl "$@"; fi
+}
+probe_local() {
+    case "$entry" in
+        tls) probe_resolve="$host:$port:127.0.0.1"
+             if probe "$origin" local; then probe_resolve=; return 0; fi
+             probe_resolve=; return 1 ;;
+        *) probe "http://127.0.0.1:$port" ;;
+    esac
+}
 # A parking page can return HTTP 200 for every path. Require both the
 # application's health marker and its actual login page on the same origin.
 probe() {
     probe_rc=0
     probe_error='无法连接或证书校验失败'
-    code=$(curl -q --noproxy '*' --proto "=${1%%:*}" --silent --connect-timeout 4 --max-time 7 \
+    code=$(nodehub_probe_curl -q --noproxy '*' --proto "=${1%%:*}" --silent --connect-timeout 4 --max-time 7 \
         --max-filesize 65536 --output /dev/null --dump-header "$work/headers" --write-out '%{http_code}' "$1/healthz" 2>"$work/curl-error") || { probe_rc=$?; return 1; }
     probe_error="健康检查返回 HTTP $code，未确认是 NodeHub"
     [ "$code" = 200 ] || return 1
@@ -562,7 +632,7 @@ probe() {
         END { exit !found }
     ' "$work/headers" || return 1
     marker=$(LC_ALL=C awk '{sub(/\r$/, "")} tolower($1)=="x-nodehub-instance:" && NF==2 {print $2}' "$work/headers")
-    if [ "$1" = "http://127.0.0.1:$port" ]; then
+    if [ "${2:-}" = local ] || [ "$1" = "http://127.0.0.1:$port" ]; then
         case "${expected_version:-$version}" in
             0.1.1|0.1.2|0.1.3) : ;;
             *) printf '%s\n' "$marker" | grep -Eq '^[0-9a-f]{32}$' || return 1 ;;
@@ -573,7 +643,7 @@ probe() {
         [ -n "$instance" ] && [ "$marker" = "$instance" ] || return 1
     fi
     probe_error='首页未返回 NodeHub 登录页面，请核对反代的根路径'
-    code=$(curl -q --noproxy '*' --proto "=${1%%:*}" --silent --connect-timeout 4 --max-time 7 \
+    code=$(nodehub_probe_curl -q --noproxy '*' --proto "=${1%%:*}" --silent --connect-timeout 4 --max-time 7 \
         --max-filesize 262144 --output "$work/index" --write-out '%{http_code}' "$1/") || return 1
     [ "$code" = 200 ] && grep -Fq '<title>NodeHub' "$work/index"
 }
@@ -594,7 +664,7 @@ report_entry() {
         ip|direct)
             printf '\n管理面板  %s/\n' "$origin"
             printf '本机端口已验证。请在可信网络打开，确认安全组仅允许你的来源访问 TCP %s。\n' "$port" ;;
-        domain|funnel)
+        domain|funnel|tls)
             if probe "$origin"; then
                 printf '服务器已通过 HTTPS 验证，在浏览器打开 %s/\n' "$origin"
                 printf '%s\n' '请再从外部网络确认可达。'
@@ -606,15 +676,17 @@ report_entry() {
                     printf '请将 %s 解析到服务器，核对 HTTPS 证书和反代端口 %s。\n' "$host" "$https_port" >&2
                     printf '同机反代上游  http://127.0.0.1:%s  保留原始 Host 和端口。\n' "$port" >&2
                     printf '%s\n' '若反代在 Docker 内，127.0.0.1 指向反代容器本身。请使用共享网络和 nodehub:8787。' \
-                        '没有 HTTPS 反代时，打开菜单选 c → 3 改为 HTTP 直连，或选 c → 2 使用 Funnel。' \
+                        '没有 HTTPS 反代时，打开菜单选 c → 1 改为受限 HTTP 直连、c → 3 配置独立 HTTPS，或 c → 4 使用 Funnel。' \
                         '修改入口保留账号和节点，无需重装。' >&2
+                elif [ "$1" = tls ]; then
+                    printf '独立 HTTPS 监听 TCP %s。请核对域名解析和入站规则，证书更换后需通过 c → 3 重新载入。\n' "$port" >&2
                 else
                     printf '%s\n' '请检查 tailscale funnel status、DNS 和设备授权。' >&2
                 fi
                 return 2
             fi ;;
         local) printf '仅服务器本机可打开 %s/\n' "$origin" ;;
-        *) printf '%s\n' '尚未保存管理网址，选 1、2 或 3 设置浏览器入口。' ;;
+        *) printf '%s\n' '尚未保存管理网址，选 c 设置浏览器入口。' ;;
     esac
 }
 # Retire only exact official copies from prior installations. Do this only
@@ -642,6 +714,7 @@ retire_installer() {
         install.sh:d78741fdc0cee47d75a9bd0a9df21dd7790b0f9a3439d133219cc28d3a8ec49e) ;;
         install-online.sh:0d4fd968fd59d85768c5050b2f6e24a8fbfccb5e28fca05e7e7583986d2e46cb) ;;
         install.sh:5e751c5543a1f4890197d9891bde65539842d65e4f85ce121ba7bfb4cd41863a) ;;
+        install-online.sh:ac5c69e7d7021b8347ffcd416a61dce89ba1c11f88c4bf444eac0a262eaf41db|install.sh:8695a67021a16e836d944d727986640b8d36d9bc83e51e19457e264203c9739a) ;;
         *) return 0 ;;
     esac
     cp -p "$old" "$backup/$old" && ln -s "$manager" "$work/$old" &&
@@ -671,6 +744,19 @@ shortcut() {
         target=$bin_dir/$name
         if [ -f "$target" ] && [ ! -L "$target" ] && [ "$(cat "$target")" = "$command_text" ]; then
             printf '管理命令  %s（网址、诊断、升级、换端口）\n' "$name"
+            return 0
+        fi
+        # Migrate only the exact launcher emitted by the previous installer.
+        legacy_text=$(printf '%s\n' '#!/bin/sh' 'exec sh "$HOME/nodehub.sh" "$@"')
+        if [ -f "$target" ] && [ ! -L "$target" ] && [ "$(cat "$target")" = "$legacy_text" ] &&
+            [ -f "$HOME/nodehub.sh" ] && grep -Fqx '# Install or upgrade one NodeHub instance on a Linux server with local Docker.' "$HOME/nodehub.sh"; then
+            saved_launcher=$(mktemp ./.nodehub-launcher-backup.XXXXXXXX) || return 1
+            cp -p "$target" "$saved_launcher" || return 1
+            temp=$(mktemp "$bin_dir/.nodehub-launch.XXXXXXXX") || return 1
+            printf '%s\n' "$command_text" > "$temp"
+            chmod 755 "$temp"
+            [ ! -L "$target" ] && [ "$(cat "$target")" = "$legacy_text" ] && mv -f "$temp" "$target" || { rm -f "$temp"; return 1; }
+            printf '已更新旧快捷命令  %s（网址、诊断、升级、换端口）\n' "$name"
             return 0
         fi
         if [ -e "$target" ] || [ -L "$target" ] || command -v "$name" >/dev/null 2>&1; then continue; fi
@@ -735,7 +821,8 @@ manage() {
     https_port=$previous_https
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    if ! probe "http://127.0.0.1:$port"; then
+    entry=$previous_mode
+    if ! probe_local; then
         printf '本机端口检查失败。%s。\n' "$probe_error" >&2
         printf '%s\n' '请检查 Docker 日志、容器健康状态和端口映射。公网 DNS 或反代尚未检查。' >&2
         exit 1
@@ -746,6 +833,7 @@ manage() {
         case "$previous_mode" in
             domain) printf '%s\n' '若现有反代在容器内，请将其加入 nodehub_default 网络，上游填写 http://nodehub:8787。'
                 printf '%s\n' '可由服务器面板添加网络，或执行 docker network connect nodehub_default <反代容器名>。' ;;
+            tls) printf '独立 HTTPS 由 NodeHub 直接提供，浏览器和发布端口均为 TCP %s。\n' "$port" ;;
             ip|direct) printf '请在云安全组和服务器防火墙核对 TCP %s，HTTP 仅供可信网络。\n' "$port" ;;
         esac
     fi
@@ -792,9 +880,22 @@ if [ "$existing" = true ]; then
         fi
     fi
 fi
-[ "$mode" = domain ] || [ "$https_set" = false ] || fail '--https-port 只能配合 --domain 使用。'
+{ [ "$mode" = domain ] || [ "$mode" = tls ]; } || [ "$https_set" = false ] || fail '--https-port 只能配合 --domain 或 --tls 使用。'
+if [ "$mode" = tls ]; then
+    if [ "$https_set" = true ]; then
+        [ "$port_set" = false ] || [ "$port" = "$https_port" ] || fail '独立 HTTPS 网址端口与 --port 冲突。'
+        port=$https_port
+        port_set=true
+    elif [ "$previous_mode" != tls ] && [ "$port_set" = false ]; then port=18443
+    fi
+fi
 valid_port "$https_port" || fail '浏览器 HTTPS 端口必须为 1 到 65535 的整数。'
 choose_port
+if [ "$mode" = tls ]; then https_port=$port; fi
+[ -z "$tls_cert_source$tls_key_source" ] || [ "$mode" = tls ] || { [ "$mode" = keep ] && [ "$previous_mode" = tls ]; } || fail '证书文件只能配合独立 HTTPS 使用。'
+if { [ "$mode" = tls ] || { [ "$mode" = keep ] && [ "$previous_mode" = tls ]; }; } && [ "$reconfigure" = true ]; then
+    printf '%s\n' "$installed_version" | awk -F. '$1==0 && $2==1 && $3>=12 {ok=1} END {exit !ok}' || fail '当前应用尚不支持独立 HTTPS。请先选 u 升级，或使用新版包的 --upgrade --tls。原服务未变更。'
+fi
 if [ "$previous_mode" = funnel ] && { [ "$port" != "$previous_port" ] || { [ "$mode" != keep ] && [ "$mode" != funnel ]; } || { [ "$mode" = funnel ] && [ "$funnel_port" != "$previous_https" ]; }; }; then
     # Changing the target while the old Funnel is live could expose a different service.
     need jq
@@ -817,7 +918,9 @@ case "$mode" in
         bind=$previous_bind
         secure=$previous_secure
         https_port=$previous_https
-        previous_origin ;;
+        if [ "$previous_mode" = tls ]; then https_port=$port; fi
+        previous_origin
+        if [ "$previous_mode" = tls ]; then https_origin "$port"; fi ;;
     ip|direct)
         if [ "$mode" = ip ]; then valid_ipv4 "$host" || fail '请输入服务器可访问的 IPv4 地址。'
         else valid_ipv4 "$host" || valid_domain "$host" || fail '请输入服务器可访问的 IPv4 或域名。'; fi
@@ -825,6 +928,14 @@ case "$mode" in
         [ "$ip_confirmed" = true ] || confirm '请先限制网络来源，再传入 --confirm-ip。'
         bind=0.0.0.0
         origin="http://$host:$port" ;;
+    tls)
+        valid_domain "$host" || fail '请输入证书对应的 HTTPS 域名。'
+        bind=0.0.0.0
+        secure=true
+        https_origin "$port"
+        if [ -z "$tls_cert_source$tls_key_source" ]; then
+            [ "$previous_mode" = tls ] && [ "$host" = "$previous_host" ] || fail '请用 --tls-cert 和 --tls-key 提供证书和私钥。'
+        fi ;;
     domain)
         valid_domain "$host" || fail '请输入有效的 HTTPS 域名。'
         secure=true
@@ -884,7 +995,7 @@ umask 077
 cleanup() {
     if [ "$rollback" = true ]; then
         set +e
-        printf '%s\n' '升级失败，正在还原原配置。' >&2
+        printf '%s\n' '操作失败，正在还原原配置。' >&2
         restored=true
         for f in "$manifest" .env; do
             if [ -f "$backup/$f" ]; then cp -p "$backup/$f" "$f" || restored=false
@@ -931,8 +1042,18 @@ else
     expected=$compose_sha256
 fi
 (cd "$work" && printf '%s  compose.yaml\n' "$expected" | sha256sum -c - >/dev/null) || fail 'Compose 文件校验失败。未启动容器。'
+if [ -n "$tls_cert_source$tls_key_source" ]; then
+    case "$PWD" in *,*) fail '独立 HTTPS 的项目目录不能包含逗号。' ;; esac
+    new_tls_dir=$(mktemp -d ./.nodehub-tls.XXXXXXXX)
+    cp "$tls_cert_source" "$new_tls_dir/cert.pem"
+    cp "$tls_key_source" "$new_tls_dir/key.pem"
+    chmod 600 "$new_tls_dir/cert.pem" "$new_tls_dir/key.pem"
+    tls_dir=$new_tls_dir
+elif [ "$mode" = tls ] || { [ "$mode" = keep ] && [ "$previous_mode" = tls ]; }; then
+    tls_dir=$previous_tls_dir
+fi
 if [ -f .env ]; then
-    awk '!/^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT)=/' .env > "$work/.env"
+    awk '!/^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT|NODEHUB_TLS_DIR|TLS_CERT_FILE|TLS_KEY_FILE|TLS_HOSTNAME)=/' .env > "$work/.env"
 else
     echo PUBLIC_BASE_URL= > "$work/.env"
 fi
@@ -944,10 +1065,13 @@ case "$entry" in
     unknown) host=; https_port= ;;
 esac
 printf 'NODEHUB_ENTRY=%s\nNODEHUB_HOST=%s\nNODEHUB_HTTPS_PORT=%s\n' "$entry" "$host" "$https_port" >> "$work/.env"
+if [ "$entry" = tls ]; then
+    printf 'NODEHUB_TLS_DIR=%s\nTLS_CERT_FILE=/tls/cert.pem\nTLS_KEY_FILE=/tls/key.pem\nTLS_HOSTNAME=%s\n' "$tls_dir" "$host" >> "$work/.env"
+fi
 if [ "$reconfigure" = true ] && [ "$bind" = "$previous_bind" ] && [ "$port" = "$previous_port" ] &&
     [ "$secure" = "$previous_secure" ] && [ "$entry" = "$previous_mode" ] &&
-    [ "$host" = "$previous_host" ] && [ "$https_port" = "$previous_https" ]; then
-    probe "http://127.0.0.1:$port" || fail "本机检查失败。$probe_error。"
+    [ "$host" = "$previous_host" ] && [ "$https_port" = "$previous_https" ] && [ -z "$new_tls_dir" ]; then
+    probe_local || fail "本机检查失败。$probe_error。"
     printf '%s\n' '访问配置没有变化，保持当前容器运行。'
     report_entry "$entry"
     exit 0
@@ -969,6 +1093,20 @@ fi
         nodehub_compose pull || fail '拉取失败。原服务未变更，请检查 GHCR 连通性后重试。'
     fi
 )
+if [ "$entry" = tls ]; then
+    if [ "$reconfigure" = true ]; then tls_image=$(nodehub_compose config --images)
+    elif [ "$offline" = true ]; then tls_image="nodehub:$version"
+    else tls_image="ghcr.io/mini3535/nodehub:$version"; fi
+    [ -n "$tls_dir" ] && [ -d "$tls_dir" ] || fail '证书目录不存在，原服务未变更。'
+    printf '%s\n' '正在校验证书链、私钥、域名和有效期。证书文件仅保存在当前服务器。'
+    tls_check=--check-tls
+    tls_user=10001:10001
+    tls_mount="type=bind,src=$PWD/$tls_dir,dst=/tls,readonly"
+    if [ -n "$new_tls_dir" ]; then tls_check=--prepare-tls; tls_user=0:0; tls_mount="type=bind,src=$PWD/$tls_dir,dst=/tls"; fi
+    nodehub_docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
+        --security-opt no-new-privileges:true --user "$tls_user" --mount "$tls_mount" "$tls_image" \
+        "$tls_check" -tls-cert /tls/cert.pem -tls-key /tls/key.pem -tls-name "$host" || fail '证书检查失败。原服务未变更，请核对文件、域名、有效期和证书链。'
+fi
 inspect_project
 [ "$identity" = "$initial" ] || fail '部署状态已变化，请重新运行。'
 check_files
@@ -991,13 +1129,13 @@ if ! nodehub_compose up -d --wait --wait-timeout 90 --no-build --pull never ||
 fi
 published=$(nodehub_compose port nodehub 8787)
 [ "$published" = "$bind:$port" ] || fail "实际端口映射为 $published，与期望的 $bind:$port 不同。没有配置公网入口。"
-probe "http://127.0.0.1:$port" || fail "服务器本机端口 $port 验证失败。$probe_error。"
+probe_local || fail "服务器本机端口 $port 验证失败。$probe_error。"
 rollback=false
 if ! shortcut; then
     printf '快捷命令未安装。可用 sh %s %s 打开菜单。\n' "$(shell_quote "$PWD/.nodehub-manager.sh")" "$(shell_quote "$PWD")"
 fi
 printf '\nNodeHub 已启动。宿主机端口映射为 %s\n' "$published"
-if [ -n "$backup" ] && { [ "$launcher" = "${HOME:-}/nodehub.sh" ] || [ "$offline" = true ]; }; then
+if [ -n "$backup" ]; then
     for old_file in install-online.sh install.sh; do
         retire_installer "$old_file" || printf '未能切换 %s，请使用 %s。\n' "$old_file" "$launcher" >&2
     done

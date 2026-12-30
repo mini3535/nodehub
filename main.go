@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,6 +35,11 @@ func run() error {
 	keyFile := flag.String("key-file", env("KEY_FILE", ""), "单独挂载的原主密钥文件")
 	demo := flag.Bool("demo", false, "本机内存演示，退出后重置")
 	secure := flag.Bool("secure-cookie", envBool("COOKIE_SECURE", false), "通过 HTTPS 访问时启用 Secure Cookie")
+	tlsCert := flag.String("tls-cert", env("TLS_CERT_FILE", ""), "独立 HTTPS 的 PEM 完整证书链")
+	tlsKey := flag.String("tls-key", env("TLS_KEY_FILE", ""), "独立 HTTPS 的 PEM 私钥")
+	tlsName := flag.String("tls-name", env("TLS_HOSTNAME", ""), "独立 HTTPS 证书对应的域名或 IP")
+	checkTLS := flag.Bool("check-tls", false, "检查证书、私钥、访问地址和有效期后退出")
+	prepareTLS := flag.Bool("prepare-tls", false, "安装器专用，校验证书并设置容器服务用户权限")
 	setup := flag.Bool("setup-key", envBool("REQUIRE_SETUP_KEY", false), "首次设置时要求输入数据目录中的 setup.key。监听非回环地址时强制启用")
 	restore := flag.String("restore", "", "从 NodeHub 数据库备份恢复到新目录，然后退出")
 	keep := flag.Bool("keep-links", false, "仅当确认备份后权限和密码未变更，恢复时才保留订阅用户状态和设备授权")
@@ -78,6 +84,25 @@ func run() error {
 	if err != nil || port == "" {
 		return errors.New("请使用 host:port 或端口号")
 	}
+	serverTLS, clientTLS, err := loadServerTLS(*tlsCert, *tlsKey, *tlsName)
+	if err != nil {
+		return err
+	}
+	if *checkTLS || *prepareTLS {
+		if serverTLS == nil {
+			return errors.New("请指定证书、私钥和访问地址")
+		}
+		if *prepareTLS {
+			if err := prepareServerTLS(*tlsCert, *tlsKey); err != nil {
+				return err
+			}
+		}
+		fmt.Println("HTTPS 证书、私钥、访问地址和有效期检查通过")
+		return nil
+	}
+	if serverTLS != nil {
+		*secure = true
+	}
 	if *health {
 		if host == "" || host == "0.0.0.0" {
 			host = "127.0.0.1"
@@ -87,16 +112,7 @@ func run() error {
 		if !panel.IsLocal(host) {
 			return errors.New("健康检查仅支持本机回环地址")
 		}
-		client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		res, e := client.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
-		if e != nil {
-			return e
-		}
-		defer res.Body.Close()
-		if res.StatusCode != 200 || res.Header.Get("X-NodeHub-Version") == "" {
-			return errors.New("健康检查失败")
-		}
-		return nil
+		return checkLocalHealth(net.JoinHostPort(host, port), clientTLS)
 	}
 	if *demo && !panel.IsLocal(host) {
 		return errors.New("演示模式仅允许本机地址")
@@ -123,7 +139,12 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	srv := &http.Server{Handler: site, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 35 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
-	log.Printf("NodeHub v%s · http://%s", panel.Version, ln.Addr())
+	scheme := "http"
+	if serverTLS != nil {
+		scheme = "https"
+		ln = tls.NewListener(ln, serverTLS)
+	}
+	log.Printf("NodeHub v%s · %s://%s", panel.Version, scheme, ln.Addr())
 	if *demo {
 		log.Println("本机演示模式 · 请勿输入真实凭据，关闭后重置")
 	} else if _, err := os.Stat(filepath.Join(*dataDir, "setup.key")); requireKey && err == nil {

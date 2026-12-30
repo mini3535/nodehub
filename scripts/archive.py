@@ -37,7 +37,7 @@ def offline_bundle(out: Path, name: str, images: list[Path]) -> Path:
 def bundle(out: Path, version: str) -> None:
     name = f"nodehub-v{version}"
     patterns = [
-        "*.go", "go.mod", "go.sum", "*.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
+        "*.go", "*.sh", "go.mod", "go.sum", "*.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
         ".dockerignore", ".gitignore", ".env.example", ".github/workflows/*.yml",
         "Dockerfile", "compose.yaml", "deploy/Dockerfile.release", "deploy/compose.ghcr.yaml", "deploy/nodehub.service",
         "deploy/Caddyfile", "deploy/Caddyfile.panel", "deploy/data/.keep", "docs/*.md", "docs/images/*.png",

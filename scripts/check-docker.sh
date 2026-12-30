@@ -18,7 +18,8 @@ nodehub_cleanup() {
     if [ -n "$caddy_pid" ]; then kill "$caddy_pid" 2>/dev/null || true; wait "$caddy_pid" 2>/dev/null || true; fi
     if [ -f "$work/probe.yaml" ]; then docker compose -p nh-probe-test -f "$work/probe.yaml" down || true; fi
     if [ -f "$manifest" ]; then docker compose -f "$manifest" down --volumes || true; fi
-    rm -rf "$work"
+    # Certificate copies are owned by the service UID inside this test directory.
+    sudo rm -rf -- "$work"
 }
 trap nodehub_cleanup EXIT
 for arch in arm64 amd64; do
@@ -103,7 +104,7 @@ failed_rc=$?
 set -e
 test "$failed_rc" = 2
 grep -q 'HTTPS 网站尚未就绪' "$install_output"
-grep -q 'c → 3' "$install_output"
+grep -q 'c → 1' "$install_output"
 nodehub_install --reconfigure --direct "$host_ip" --port 18787 --confirm-ip
 test "$(docker inspect -f '{{.Image}}' "$(docker compose -f "$manifest" ps -q nodehub)")" = "$before_id"
 grep -Fq "http://$host_ip:18787/" "$install_output"
@@ -124,7 +125,8 @@ probe_get() { nodehub_http -b "$work/probe-jar" "$origin/api/$1"; }
 probe_compose() { docker compose -p nh-probe-test -f "$work/probe.yaml" "$@"; }
 docker tag "$image" "$registry"
 key=$(offline_compose exec -T nodehub /nodehub -show-setup-key)
-printf '{"key":"%s","password":"%s"}' "$key" "$(openssl rand -hex 24)" | probe_post setup | jq -e .ok >/dev/null
+probe_password=$(openssl rand -hex 24)
+printf '{"key":"%s","password":"%s"}' "$key" "$probe_password" | probe_post setup | jq -e .ok >/dev/null
 rev=$(probe_get state | jq -er .rev)
 server_id=$(printf '{"rev":%s,"server":{"name":"Probe test","host":"test.example.invalid"}}' "$rev" | probe_post servers/save | jq -er .id)
 probe_key=$(printf '{"rev":%s,"id":"%s"}' "$((rev+1))" "$server_id" | probe_post probes/issue | jq -er .probeToken)
@@ -143,6 +145,54 @@ probe_get probes | jq -e '.points | length == 0' >/dev/null
 printf '%s\n' 'Browser-generated Compose, Linux metrics and probe revocation passed.'
 test ! -e "$bundle/.env"
 (cd "$bundle" && sha256sum -c SHA256SUMS)
+# Native HTTPS uses the same application image and a private, read-only mount.
+# Certificates and credentials below exist only in this disposable runner.
+mkdir "$work/native-tls"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+    -subj /CN=NodeHub-Deployment-Test-CA -addext 'basicConstraints=critical,CA:TRUE' \
+    -keyout "$work/native-tls/ca.key" -out "$work/native-tls/ca.crt" 2>/dev/null
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -subj /CN=panel.example.org -addext 'subjectAltName=DNS:panel.example.org' \
+    -addext 'extendedKeyUsage=serverAuth' -keyout "$work/native-tls/server.key" -out "$work/native-tls/server.csr" 2>/dev/null
+openssl x509 -req -in "$work/native-tls/server.csr" -CA "$work/native-tls/ca.crt" -CAkey "$work/native-tls/ca.key" \
+    -CAcreateserial -days 1 -copy_extensions copy -out "$work/native-tls/server.crt" 2>/dev/null
+printf '%s\n' '127.0.0.1 panel.example.org' | sudo tee -a /etc/hosts >/dev/null
+export CURL_CA_BUNDLE="$work/native-tls/ca.crt"
+image_before=$(docker inspect -f '{{.Image}}' "$(offline_compose ps -q nodehub)")
+nodehub_install --reconfigure --tls https://panel.example.org:18444/ --tls-cert "$work/native-tls/server.crt" --tls-key "$work/native-tls/server.key"
+test "$(docker inspect -f '{{.Image}}' "$(offline_compose ps -q nodehub)")" = "$image_before"
+! grep -q '载入\|拉取\|下载并核对' "$install_output"
+test "$(offline_compose port nodehub 8787)" = 0.0.0.0:18444
+origin=https://panel.example.org:18444
+nodehub_http "$origin/" | grep '<title>NodeHub' >/dev/null
+printf '{"password":"%s"}' "$probe_password" | nodehub_http -c "$work/probe-jar" -D "$work/native-tls/headers" \
+    -H 'Content-Type: application/json' -H 'X-NodeHub: 1' -H "Origin: $origin" --data-binary @- "$origin/api/login" | jq -e .ok >/dev/null
+grep -qi '^Set-Cookie: nodehub_session=.*; HttpOnly; Secure; SameSite=Strict' "$work/native-tls/headers"
+probe_get state | jq -e '.servers | length == 1' >/dev/null
+container_before=$(offline_compose ps -q nodehub)
+nodehub_install --reconfigure
+test "$(offline_compose ps -q nodehub)" = "$container_before"
+nodehub_install --status
+cp "$offline_dir/.env" "$work/native-tls/saved.env"
+printf '%s\n' invalid > "$work/native-tls/invalid.crt"
+nodehub_reject_install --reconfigure --tls https://panel.example.org:18444/ --tls-cert "$work/native-tls/invalid.crt" --tls-key "$work/native-tls/server.key"
+cmp "$offline_dir/.env" "$work/native-tls/saved.env"
+test "$(offline_compose ps -q nodehub)" = "$container_before"
+nodehub_install --upgrade
+nodehub_http "$origin/api/session" | jq -e '.initialized' >/dev/null
+# Reload renewed certificates through a new private directory and keep the data.
+openssl x509 -req -in "$work/native-tls/server.csr" -CA "$work/native-tls/ca.crt" -CAkey "$work/native-tls/ca.key" \
+    -CAcreateserial -days 2 -copy_extensions copy -out "$work/native-tls/renewed.crt" 2>/dev/null
+nodehub_install --reconfigure --tls-cert "$work/native-tls/renewed.crt" --tls-key "$work/native-tls/server.key"
+nodehub_install --reconfigure --port 18445
+origin=https://panel.example.org:18445
+nodehub_http "$origin/api/session" | jq -e '.initialized' >/dev/null
+nodehub_install --reconfigure --direct "$host_ip" --port 18787 --confirm-ip
+origin="http://$host_ip:18787"
+nodehub_http "$origin/api/session" | jq -e '.initialized' >/dev/null
+! grep -q '^TLS_CERT_FILE=' "$offline_dir/.env"
+unset CURL_CA_BUNDLE
+printf '%s\n' 'Native HTTPS, local health, Secure Cookie, invalid certificate protection, renewal, port change and HTTP repair passed.'
 offline_compose down --volumes
 printf '%s\n' 'Offline IP reconfiguration, status, repeat upgrade and unchanged package passed.'
 

@@ -24,3 +24,7 @@
 /web/site/runtime/
 /.nodehub-backup.*/
 /.nodehub-install.*/
+/.nodehub-tls.*/
+/tls/
+/.nodehub-manager*
+/.nodehub-launcher-backup.*

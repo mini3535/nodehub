@@ -1,288 +1,325 @@
-# 在 Linux 服务器上部署 NodeHub
+# 部署与访问
 
-只需要一份客户端配置时，可以打开[浏览器版](https://mini3535.github.io/nodehub/)，粘贴节点或导入本地文件。要保存节点、读取 HTTPS 订阅和给多台设备签发可更新的链接，请按下文部署自托管版。安装后可在浏览器里[配置链路、订阅用户和可选 Linux 探针](PANEL.md)。
+NodeHub 完整版部署在你自己的 Linux 服务器上。安装完成后，用电脑或手机浏览器打开显示的网址。关闭服务器终端后，服务继续运行。GitHub Pages 提供浏览器内转换，账号、节点保存和设备订阅由自托管完整版提供。
 
-## 服务器管理菜单
+## 快速开始
 
-在 **Linux 服务器** 的网页终端或 SSH 运行以下命令。需要 Docker Engine 28+、Docker Compose 插件、curl 和 sha256sum。常用操作都在同一个管理菜单内。
+在 **Linux 服务器** 的网页终端或 SSH 登录后执行。需要 Docker Engine 28+、Docker Compose v2 插件、curl 和 sha256sum，支持 AMD64 与 ARM64。安装器不会替换 Docker、修改防火墙或停止其他网站。
 
 ```sh
-curl -fsSL --retry 3 https://github.com/mini3535/nodehub/releases/latest/download/install-online.sh -o ~/nodehub.sh && sh ~/nodehub.sh
+curl -fsSL --retry 3 https://raw.githubusercontent.com/mini3535/nodehub/main/install.sh -o ~/nodehub-install.sh
+sh ~/nodehub-install.sh
 ```
 
-首次安装可按实际条件选择入口。
+入口脚本查询最新正式版，下载对应管理器并核对 SHA-256。下载或校验失败时，已有服务保持原样。默认项目目录为 `~/nodehub`，也可将绝对路径作为第一个参数。已有标准实例会被识别并进入原目录，无需重新安装。
 
-| 选择 | 所需条件 | 浏览器打开的地址 |
+### 部署选项
+
+| 选择 | 最终浏览器地址示例 | 准备条件 |
 | --- | --- | --- |
-| 3 · 直接打开网站 | IPv4 或解析到服务器的域名，加一个空闲端口。HTTP 仅供可信网络，安全组应限制来源 | http://服务器地址:8969/ |
-| 1 · 对接已有 HTTPS 反代 | 已有证书和监听中的反代。可直接粘贴完整网址，单独设置上游端口 | https://panel.example.org:8443/ |
-| 2 · 免自有域名 HTTPS | 自己的 Tailscale 账号，完成 Funnel 授权。公网端口可选 443、8443、10000 | https://设备名.网络名.ts.net:8443/ |
+| 1 · IP 或域名加 HTTP 端口 | `http://服务器公网IP:8969/` | 无需证书，端口可改。仅供限制来源的可信网络 |
+| 2 · 已有 HTTPS 反代 | `https://panel.example.org:8443/` | 在现有宝塔、1Panel、Nginx 或 Caddy 中准备 HTTPS 站点和反代 |
+| 3 · 独立 HTTPS 端口 | `https://panel.example.org:18443/` | 提供有效证书链和私钥，NodeHub 直接监听 HTTPS，端口可改 |
+| 4 · 免自有域名 HTTPS | `https://设备名.网络名.ts.net:8443/` | 自己的 Tailscale 账号，完成设备登录和 Funnel 授权 |
 
-**80、443 已被占用**时，选择 3 并设置空闲端口。其他网站继续使用原端口。选择 1 前，请确认已创建 HTTPS 站点。菜单只对接已有反代，填入域名不会自动配置证书或转发。直连的域名也需先解析到服务器。
+**80、443 被占用时，可以选择 1 或 3，使用其他空闲端口。** 选择 2 则继续使用已有反代。向导会检测监听端口和 Docker 已发布端口，不会停止占用端口的服务。浏览器网址中的协议和端口必须与所选入口一致。
 
-**已有服务**直接进入管理菜单。回车只查看状态，选 c 修改入口或端口，选 u 检查最新正式版并升级。修改入口沿用当前应用镜像和数据卷，账号、节点和设备授权保留。首次设置选 k 查看一次性密钥，已有管理员用 admin 和原密码登录。
+**下次怎么打开**，直接使用浏览器收藏的网址。服务器上输入 `nh` 可查看网址和管理菜单，无需记住安装目录。名称被占用时尝试 `nhub`，都不可用时显示完整脚本命令。退出菜单和关闭 SSH 不会停止服务。
 
-**下次使用**直接打开浏览器收藏的网址。安装器自动保存独立管理脚本并创建 nh 快捷命令，名称被占用时尝试 nhub。命令目录不可用时会显示完整脚本路径。删除最初下载的 ~/nodehub.sh 不影响已创建的命令。服务器管理命令可查看网址、诊断故障、看日志、升级、启停和更换端口。关闭终端后服务继续运行。
+## 部署结构
 
-### 选择端口与核对网址
-
-- 命令将首次下载的脚本保存为 `~/nodehub.sh`，默认项目目录为 `~/nodehub`。可以在脚本后指定项目目录的绝对路径。检测到运行中或已停止的标准容器时，会优先使用原项目目录。
-- 菜单从 Linux 本机监听列表和 Docker 映射判断 TCP 端口占用。原 NodeHub 占用自己的端口时可以保留。容器内一直使用 8787。联网安装只在拉取镜像成功后替换配置，启动、本机端口或首页检查失败时尝试回退。
-- IP 直连需要设置浏览器能访问的服务器 IPv4。服务器本机的检查无法验证云防火墙或外网路由。请从客户端网络打开网址，避免在不可信网络发送明文密码和订阅。
-- 反代运行在宿主机时，例如浏览器访问 `https://panel.example.org:8443/`，反代监听 8443 并将所有路径转发到 `http://127.0.0.1:8969`。Nginx 需要保留带端口的原始 Host，可设置 `proxy_set_header Host $http_host`。选择 443 时浏览器地址省略端口。仅填域名不会创建 HTTPS 站点。
-- 若域名显示建设中页面，确认域名的 A、AAAA 或代理源站实际指向自己的服务器。需要保留其他网站时，可为 NodeHub 单独添加子域名。服务器检查证书、首页、健康接口版本和本次启动生成的实例标记。HTTPS 未通过时保留已启动的服务，退出码为 2。修好反代后运行 `sh ~/nodehub.sh --status` 复查，无需重装。
-
-### 网站打不开时
-
-先从服务器管理菜单选 d，或执行以下命令。诊断不会拉取镜像或重建服务，也不会显示密码和初始化密钥。
-
-```sh
-nh --diagnose
+```text
+浏览器 / 客户端
+  ├─ 1 HTTP → 自选宿主机端口 → NodeHub HTTP
+  ├─ 2 HTTPS → 已有反向代理 → NodeHub HTTP
+  ├─ 3 HTTPS → 自选宿主机端口 → NodeHub 原生 TLS
+  └─ 4 HTTPS → Tailscale Funnel → NodeHub HTTP
+                                      │
+                             单个 Go 进程 + 内嵌网页
+                                      │
+                          原命名卷 nodehub_nodehub-data
+                           SQLite / 主密钥 / 初始化密钥
 ```
 
-| 诊断位置 | 常见原因与处理 |
-| --- | --- |
-| 本机健康检查失败 | 查看容器日志、端口映射和容器运行状态，先恢复本机服务 |
-| 域名无法解析 | 核对 A、AAAA 记录，确认使用浏览器能访问的域名 |
-| 端口没有接受连接 | 核对 HTTPS 反代是否监听这个端口，以及云安全组和端口映射 |
-| TLS 握手失败或连接关闭 | 该端口可能只提供 HTTP，或 HTTPS 站点未正确配置。端口号本身不能启用 TLS |
-| 证书不受信任或域名不匹配 | 使用该域名对应的有效证书，不要跳过证书检查 |
-| 页面可达但标记不匹配 | 可能打开了占位站、其他网站或另一台 NodeHub，核对 DNS 和反代目标 |
+每次只启用一种入口。容器内部端口为 `8787`。选择 3 时，该内部端口提供 HTTPS，其余方式提供 HTTP。选择 2 和 4 时，宿主机发布到 `127.0.0.1`。选择 1 和 3 时，发布到 `0.0.0.0`，需按实际网络设置入站规则。
 
-HTTPS 验证失败时会显示“网站尚未就绪”，退出码为 2。服务和原数据保留。先修复入口，再运行 nh --status 即可复查。
+安装目录保存部署配置和管理器，默认结构如下。
 
-需要改成直连时，在可信网络将选用端口的 TCP 来源限制到自己的 IP，打开菜单选 c → 3，填写服务器 IP 或域名和端口，确认后打开显示的 **http://** 地址。无需下载镜像或重新安装。要保留公网 HTTPS，可修好已有反代，或选 c → 2 配置 Funnel。
+```text
+~/nodehub/
+  compose.yaml                # 固定发行版镜像与原数据卷
+  .env                        # 入口、监听端口与证书位置
+  .nodehub-manager.sh         # 持久管理器，供 nh 调用
+  .nodehub-backup.*/          # 每次变更前的配置备份
+  .nodehub-tls.*/             # 选择 3 时创建的受限证书副本
+  tls/                       # 未启用原生 TLS 时的空挂载目录
+```
 
-### 反向代理也在 Docker 容器内
+数据库在 Docker 命名卷中，与安装目录分开。运行时不需要 Node.js 或独立数据库服务。服务容器使用 UID/GID `10001:10001`、只读根文件系统和受限能力，证书目录只读挂载。不会为数据库开放公网端口。
 
-反代容器内的 127.0.0.1 指向反代容器自身。在 1Panel、Nginx Proxy Manager 等容器化环境里，可将反代容器加入 nodehub_default 网络，上游填写 http://nodehub:8787。浏览器 HTTPS 端口与容器间上游端口分别配置，后者固定为 8787。
+## 选择端口与核对网址
+
+### 选择 1 用 IP 或域名加 HTTP 端口
+
+1. 选择 1，填写客户端能够访问的服务器 IPv4 或域名，也可粘贴完整的 `http://地址:端口/`。使用域名时先配置 DNS。
+2. 选择空闲端口，例如 `8969`。默认候选为 `8787`，被占用时改用其他端口。
+3. 阅读 HTTP 明文提醒，确认已将入站来源限制到可信网络，再输入 `yes`。
+4. 等待镜像就绪、本机健康检查和首页检查完成，打开安装器给出的 **http://** 网址。
+5. 云安全组、防火墙和 NAT 如需配置，只放行所选 TCP 端口及必要来源。不需要放行数据库或其他管理端口。
+
+HTTP 会以明文传输密码、节点和订阅，仅适用于可信网络。公网长期使用建议选择 HTTPS 入口。宿主机本机检查成功，仍需从实际访问设备核对入站可达性。
+
+非交互示例仅用于已限制来源的可信网络。
 
 ```sh
-# 用实际的反代容器名替换最后一个参数。
+sh ~/nodehub-install.sh --direct http://192.0.2.10:8969/ --confirm-ip
+```
+
+### 选择 2 对接已有 HTTPS 反代
+
+1. 在原有反代中准备域名、有效证书和 HTTPS 监听端口，例如 `8443`。NodeHub 不会创建该站点或自动申请证书。
+2. 在安装菜单选择 2，填写 `https://panel.example.org:8443/`。网址只支持根路径，不能附带登录路径、密码或查询参数。
+3. 设置 NodeHub 本机上游端口，例如 `8787`。它与浏览器 HTTPS 端口分别配置，不能混用。
+4. 同机宿主机反代指向 `http://127.0.0.1:8787`，转发全部路径，保留原始 Host 及其端口。
+5. 等待安装器核对 HTTPS 证书、版本、实例标记与首页，再从外部网络打开网址。
+
+Nginx 站点中可使用以下上游片段，证书和 `listen` 由已有站点配置管理。
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8787;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+完整 Caddy 示例见 [Caddyfile.panel](../deploy/Caddyfile.panel)。按实际域名、浏览器端口和上游端口修改。设置界面中的公开订阅根地址也应包含实际 HTTPS 端口。
+
+#### 反向代理也在 Docker 容器内
+
+容器内的 `127.0.0.1` 指向该容器自身。反代容器与 NodeHub 共用 `nodehub_default` 网络时，上游使用 `http://nodehub:8787`。
+
+```sh
+# 替换为你实际使用的反代容器名
 docker network connect nodehub_default REVERSE_PROXY_CONTAINER
 ```
 
-为避免反代容器重建后丢失连接，建议在反代自身的 Compose 配置中声明 nodehub_default 为 external 网络。修改自有反代项目时保留其原网络，继续连接其他站点。NodeHub 的主机发布端口仍可绑定 127.0.0.1。
+建议在反代自身的 Compose 中将 `nodehub_default` 声明为 external 网络，保留其原网络，避免重建后丢失连接。此 HTTP 上游适用于选择 2 的配置。选择 3 后，NodeHub 内部端口也会切为 HTTPS。
 
-反代需转发全部路径，并保留带端口的原始 Host。Nginx 可设置 proxy_set_header Host $http_host 与 proxy_set_header X-Forwarded-Proto $scheme。同机宿主机反代继续使用菜单给出的 http://127.0.0.1:上游端口。
+若只有域名而没有 HTTPS 站点，改用选择 1、3 或 4。填写一个 https 网址不会自动建立证书与转发。
+
+### 选择 3 使用独立 HTTPS 端口
+
+1. 将域名解析到服务器。准备覆盖该域名、有效期内的 PEM 完整证书链和对应的无密码私钥，例如 `/etc/letsencrypt/live/panel.example.org/fullchain.pem` 和 `privkey.pem`。
+2. 选择 3，填写域名或完整 HTTPS 根网址。未指定端口时默认使用 `18443`，也可选择其他空闲端口。
+3. 输入服务器上的证书链文件路径与私钥文件路径。路径可以来自已有证书工具，安装器会读取并复制，不更改原文件，不上传到第三方。
+4. 安装器先在无网络的临时辅助容器中校验密钥匹配、名称、用途和有效期，并设置副本权限。辅助容器不挂载应用数据。检查通过后才修改当前配置。
+5. NodeHub 直接提供 TLS 1.2+ 的 HTTPS。只需开放所选 TCP 端口，例如 `18443`，无需占用 80 或 443。
+6. 正常证书信任检查、健康检查和首页检查通过后，打开 `https://panel.example.org:18443/`。
+
+安装器不会自动申请或续期证书。浏览器须信任签发机构。原证书续期后，需要重新载入证书副本。无效、过期、名称不符或不匹配的证书不会替换运行中的配置。
+
+```sh
+# 初次安装，也可在已有部署上增加 --upgrade 以升级并启用 TLS
+sh ~/nodehub-install.sh --tls https://panel.example.org:18443/ \
+  --tls-cert /etc/letsencrypt/live/panel.example.org/fullchain.pem \
+  --tls-key /etc/letsencrypt/live/panel.example.org/privkey.pem
+
+# 在已启用独立 HTTPS 的实例上载入续期证书
+nh --reconfigure \
+  --tls-cert /etc/letsencrypt/live/panel.example.org/fullchain.pem \
+  --tls-key /etc/letsencrypt/live/panel.example.org/privkey.pem
+
+# 保持域名和证书，更换 HTTPS 端口
+nh --reconfigure --port 19443
+```
+
+v0.1.11 及以前的应用需要先选 `u` 升级，或用新版管理器执行 `--upgrade --tls ...`。仅修改入口不会擅自升级应用。
+
+私有证书目录由辅助容器设置为 UID/GID `10001:10001`，目录权限 `0700`、文件权限 `0400`。每次换证书建立新目录，原目录保留供回退使用。备份时将证书和私钥按密钥材料保护，确认不再需要回退后再清理闲置副本。独立 HTTPS 的项目路径不能包含逗号。
 
 ### 选择 Tailscale Funnel
 
-1. 在服务器安装 Tailscale 和 jq，确认 GNU coreutils 的 `timeout` 可用。用 `tailscale up` 按提示登录你自己的账号。可通过 `tailscale status` 检查连接。账号需要具备该设备的管理权限，网络需允许 MagicDNS、HTTPS 证书和 Funnel。详见 [Tailscale 官方说明](https://tailscale.com/kb/1311/tailscale-funnel)。
-2. 选择 2，输入公网 HTTPS 端口和本机端口。默认分别为 443 和 8787。公网端口也可选 8443 或 10000。若已有 Serve 或 Funnel 占用该公网端口，请换一个空闲端口。安装过程中请勿同时修改 Tailscale 配置。
-3. 输入 `yes` 确认公网开放。按 Tailscale 的提示在浏览器授权。安装器不读取账号密码，不需要将授权密钥写入项目。NodeHub 只绑定回环地址，启用安全 Cookie。公网访客可以打开登录页，首次设置仍需要一次性密钥。请使用独立的强密码。
-4. 若 HTTPS 暂未通过验证，菜单显示待验证地址并以状态码 2 退出。公网入口可能已生效。请检查 `tailscale funnel status`，等待 DNS 和证书生效，再通过外部网络访问。服务器自身可能通过内网 DNS 访问，不能据此确认其他网络也能打开。
+1. 在服务器安装 Tailscale、jq 和提供 `timeout` 的 GNU coreutils，使用自己的账号执行 `tailscale up` 完成设备登录。
+2. 网络需允许 MagicDNS、HTTPS 证书和 Funnel。选择 4，输入公网 HTTPS 端口和 NodeHub 本机端口。公网端口可选 `443`、`8443`、`10000`，本机端口可自选。
+3. 阅读公网开放提醒，输入 `yes`。如 Tailscale 提示授权，在其官方页面完成设备及 Funnel 授权。
+4. 安装器核对入口未被其他 Serve/Funnel 规则占用后，只设置本次入口。NodeHub 绑定回环并使用 Secure Cookie。
+5. 检查通过后打开生成的 `ts.net` 网址。该网址的登录页对公网开放，首次初始化仍需要一次性密钥。
 
-**已有实例或授权中断**时无需重装。先在原目录确认 `.env` 中 `NODEHUB_BIND=127.0.0.1`、`COOKIE_SECURE=true`，执行 `docker compose up -d --wait`。核对 `docker compose port nodehub 8787` 与下方上游一致，再用 `tailscale serve status` 检查公网端口未被占用。确认要公开整个面板后执行以下命令。自定义端口时按实际值替换。
+此方式依赖 Tailscale 服务、账号权限、DNS 和网络可达性。安装器不读取账号密码，不要求把账号授权密钥保存进项目。
+
+授权中断时先核对 `tailscale funnel status` 与 NodeHub 的本机端口。以下示例只适用于已确认公开整个面板，且对应路径没有被其他服务使用的情况。
 
 ```sh
-tailscale funnel --bg --https=443 --set-path=/ http://127.0.0.1:8787
+tailscale serve status
+tailscale funnel --bg --https=8443 --set-path=/ http://127.0.0.1:8787
 tailscale funnel status
 ```
 
-**关闭公网入口**前先核对它仍指向 NodeHub。后台入口可随 Tailscale 重启恢复。停用或迁移容器前请关闭该入口，避免其他程序复用本机端口时被意外公开。通过此地址签发的设备链接也会停止访问。
+更改入口或本机目标端口之前，若旧 Funnel 仍指向原目标，安装器会提示先关闭该项，避免旧端口被其他服务复用后继续公开。只关闭自己核对过的端口和路径，勿执行清空全部配置的命令。
 
 ```sh
-tailscale funnel --bg --https=443 --set-path=/ off
-tailscale funnel status
+tailscale funnel --bg --https=8443 --set-path=/ off
 ```
 
-## Docker 离线安装包
+## 首次设置和日常打开
 
-离线包与在线安装使用同一菜单和相同的系统依赖。将 [双架构 ZIP](https://github.com/mini3535/nodehub/releases/download/v0.1.11/nodehub-v0.1.11-docker.zip) 和 [SHA256SUMS](https://github.com/mini3535/nodehub/releases/download/v0.1.11/SHA256SUMS) 下载到同一空目录，可以在联网设备上下载后转到服务器。以下命令适用于 Linux。
+安装结束会显示浏览器网址。首次安装选 `k` 查看一次性初始化密钥，在网页中输入密钥并设置管理员密码。初始化后使用 `admin` 和自己设置的密码登录，密钥随即失效。安装器不会把密钥正文写入普通安装日志。
+
+若快捷命令不可用，可在原项目目录执行。
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS
-unzip nodehub-v0.1.11-docker.zip
-cd nodehub-v0.1.11-docker
-sh install.sh
+docker compose exec -T nodehub /nodehub -show-setup-key
 ```
 
-首次安装选 1、2 或 3 设置浏览器入口。安装和升级会核对包内文件并按架构载入本地镜像，不需要从 GitHub 下载镜像或清单。HTTPS 验证需要访问配置的站点，Funnel 仍需要联网并授权。
+已初始化的实例直接用原密码登录。看不到 setup.key 不代表原数据丢失。不要为重新登录删除数据卷。
 
-请保留解压目录供离线升级使用。日常通过自动创建的 nh 命令管理服务。新项目默认写入 `~/nodehub`，与安装包分开保存。已有标准部署会复用原目录和数据卷。离线升级时将新包解压到另一个空目录，运行新包里的 `sh install.sh` 并选 `u`。容器已移除时，将原项目目录的绝对路径作为第一个参数传入。
+### 同一个管理菜单
 
-## 用容器仓库镜像安装
+| 操作 | 功能 |
+| --- | --- |
+| `nh`，回车或 `s` | 查看本机状态与保存的网址，不重建容器 |
+| `d` | 检查服务、HTTPS、DNS 和入口，显示具体故障提示 |
+| `c` | 修改访问方式、端口或载入证书，沿用当前应用镜像 |
+| `u` | 升级应用，沿用入口、端口与原数据卷 |
+| `l` / `k` | 最近日志 / 按需显示尚未使用的初始化密钥 |
+| `b` / `r` / `t` | 启动 / 重启 / 停止 NodeHub |
+| `n` / `q` | 修复快捷命令 / 退出菜单 |
 
-[GitHub 容器仓库](https://github.com/mini3535/nodehub/pkgs/container/nodehub) 中的 `ghcr.io/mini3535/nodehub:0.1.11` 支持 Linux AMD64 和 ARM64。在线版 Compose 固定版本，不在服务器上编译。使用新的空目录，在该目录下执行以下命令。
-
-```sh
-curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.11/compose.ghcr.yaml -o compose.yaml
-docker compose pull
-docker compose up -d --wait
-docker compose exec nodehub /nodehub -show-setup-key
-```
-
-使用服务器自带的 Docker 管理面板时，可新建 Compose 项目，将在线文件内容粘贴进去，再用项目的变量设置或 `.env` 选择[浏览器入口](#部署后打开网站)。首次设置时，可在服务器面板的容器执行功能中运行 `/nodehub -show-setup-key`，也可用服务器终端执行上面的 Compose 命令。平时直接在浏览器使用 NodeHub。
-
-## 单独载入镜像或从本机构建
-
-在服务器运行 `uname -m`。`x86_64` 选 `linux-amd64`，`aarch64` 或 `arm64` 选 `linux-arm64`。下面以 AMD64 为例。
-
-**单独载入镜像**时，把对应的 `.docker.tar.gz`、`compose.yaml` 与发行版的 `SHA256SUMS` 放在同一目录。
-
-```sh
-sha256sum -c --ignore-missing SHA256SUMS
-docker load -i nodehub-v0.1.11-linux-amd64.docker.tar.gz
-docker compose up -d --wait --no-build --pull never
-docker compose exec nodehub /nodehub -show-setup-key
-```
-
-**使用 Linux 程序包**时，把 `.tar.gz` 与 `SHA256SUMS` 放在同一目录，核对后解压。可选择在解压目录内离线构建镜像，或按下文使用 systemd。
-
-```sh
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf nodehub-v0.1.11-linux-amd64.tar.gz
-cd nodehub-v0.1.11-linux-amd64
-```
-
-离线构建镜像运行 `docker compose up -d --build --wait`。包内的 Dockerfile 会复制预编译程序和许可文件。在源码仓库中运行同一命令会联网获取编译工具和依赖。首次启动后用 `docker compose exec nodehub /nodehub -show-setup-key` 读取密钥。
-
-## 检查容器和持久化
-
-```sh
-docker compose ps
-docker compose exec nodehub /nodehub -healthcheck
-docker compose logs --tail 40 nodehub
-```
-
-Compose 默认将管理端口绑定至宿主机的 `127.0.0.1:8787`，进程使用 UID/GID `10001:10001`，根文件系统只读。持久数据默认在命名卷 `nodehub_nodehub-data`。若自定义目录挂载，请确认该用户有写权限。`docker compose down` 保留数据卷，勿使用 `down -v`。首次使用请配置下方的浏览器入口。
-
-## 二进制与 systemd
-
-前台运行可直接用 `./nodehub -addr 127.0.0.1:8787 -data ./data -setup-key`，另一个终端用 `./nodehub -data ./data -show-setup-key` 读取密钥。若要开机启动，在使用 systemd 的主机上安装下列文件。
-
-```sh
-sudo install -m 0755 nodehub /usr/local/bin/nodehub
-sudo install -m 0644 deploy/nodehub.service /etc/systemd/system/nodehub.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now nodehub
-sudo systemctl status nodehub
-sudo /usr/local/bin/nodehub -data /var/lib/nodehub -show-setup-key
-```
-
-服务使用 `DynamicUser` 和 `StateDirectory=nodehub`。可选环境文件为 `/etc/nodehub/nodehub.env`，修改后执行 `sudo systemctl restart nodehub`。如需单独挂载主密钥，请给服务进程提供可读的密钥文件。主密钥必须是 32 字节的无填充 Base64URL 文本，已有数据库只可使用原始密钥。
-
-## 部署后打开网站
-
-### 用 HTTPS 域名访问完整面板
-
-1. 将自己的域名解析到服务器。若添加了 IPv6 记录，确认反代也能经 IPv6 访问。
-2. 在 Compose 项目目录的 `.env` 中设置 `COOKIE_SECURE=true`。保留 `NODEHUB_BIND=127.0.0.1`，同机反代可直接连接。编辑已有配置时保留其余设置。
-3. 在服务器现有的反向代理中新建站点，开启 HTTPS，将所有路径转发到 `http://127.0.0.1:8787`，保留原始 Host 和 Origin。使用宿主机 Caddy 时，可将 [完整面板示例](../deploy/Caddyfile.panel) 合并到配置，替换域名后重新加载。如果反代也在容器内，需使用共享网络和上游地址，例如 `http://nodehub:8787`。反代容器内部的回环地址指向其自身。
-4. 在服务器运行 `docker compose up -d --wait` 应用配置。启动后在服务器用 `curl -fsS http://127.0.0.1:8787/healthz` 检查上游。确认域名和证书可用后，在浏览器打开自己的 `https://域名/`。外网只需访问反代入口，8787 可保持本机绑定。使用公网证书时按反代的验证方式开放所需端口。
-
-### 用服务器 IP 直连
-
-适用于可信内网，或已将入站来源限制为自己 IP 的环境。此方式使用明文 HTTP，管理员密码、会话和配置都经过明文通道。请勿在不可信网络使用。
-
-在服务器所在网络或云安全组中限制 TCP 8787 的入站来源，再把以下值合并到项目目录的 `.env`，或填进服务器 Docker 面板的项目变量。
-
-```dotenv
-NODEHUB_BIND=0.0.0.0
-NODEHUB_PORT=8787
-COOKIE_SECURE=false
-```
-
-服务器运行 `docker compose up -d --wait` 后，在浏览器打开 `http://服务器IPv4:8787/`。修改 `NODEHUB_PORT` 后，请同步修改访问地址、防火墙或反代上游。Docker 发布端口时会管理宿主机转发规则。请确认限制确实作用于发布端口，例如核对云安全组，并从外部网络检查。
-
-### 完成首次设置
-
-在服务器的项目目录运行 `docker compose exec nodehub /nodehub -show-setup-key`。在浏览器的初始化界面填入密钥，设置至少 12 个字符的管理员密码。完成后一次性密钥失效。请勿截图分享密钥。已有管理员时，继续使用原密码登录。
-
-### 保持面板仅供私下管理
-
-如需保留本机绑定并通过 SSH 隧道访问，在管理设备上运行以下命令，将示例账号和地址换成服务器的实际值。
-
-```sh
-ssh -N -L 18788:127.0.0.1:8787 user@server.example.org
-```
-
-保持隧道运行，浏览器打开[本机隧道入口](http://127.0.0.1:18788/)。本机 HTTP 隧道管理时保留 `COOKIE_SECURE=false`。
-
-## 订阅用户和探针的入口
-
-管理员和订阅用户使用同一登录网址。订阅用户从「我的订阅」管理授权。请通过 HTTPS 传输账号和设备链接。若用户需要登录，反代需要转发完整面板，不能只开放下载路径。
-
-在目标 Linux 主机上运行可选探针时，需要从该主机访问面板根地址。反代需转发 `POST /api/probes/report`，保留 `Authorization`、`X-NodeHub` 和 `Content-Type`。避免将请求重定向到另一个域名。探针无需额外监听端口，可使用[服务器 Docker 面板或 Linux 程序部署](PANEL.md#接入-linux-探针)。
-
-## 设备订阅地址
-
-若从客户端可达的 HTTPS 管理域名打开面板，「订阅地址」留空即可使用当前站点。要让管理和下载使用不同域名，可以使用[仅下载的 Caddy 示例](../deploy/Caddyfile)。它只公开 `GET /s/*` 和 `HEAD /s/*`，其他路径返回 404。在「系统设置 → 订阅地址」填写实际的 HTTPS 根地址，再为设备签发链接。此前配置过订阅地址时，切换域名应在此处核对。隧道地址和服务器回环地址无法供其他设备访问。
-
-应用、反向代理、CDN 和监控日志都不应记录完整下载路径或查询参数。保持私有响应不缓存。设备 URL 持有者可以下载节点凭据。
+管理器独立保存在项目目录。删除最初下载的 `nodehub-install.sh` 不影响已创建的快捷命令。只迁移可确认的旧版 NodeHub 包装脚本，不覆盖同名的其他命令。
 
 ## 升级现有部署
 
-### 用菜单升级
+1. 先从网页下载数据库备份，并按[备份说明](BACKUP.md)单独保存主密钥。配置备份不能代替数据库备份。
+2. 运行 `nh`，选择 `u`。在线管理器查询并校验最新正式版；离线管理器使用当前离线包版本。也可重新运行上方稳定入口，它会查找已有标准实例。
+3. 在原项目操作，保留 `nodehub` 项目名和 `nodehub_nodehub-data` 数据卷。安装器先准备镜像，再备份 Compose 与 .env，最后替换服务。
+4. 启动和本机验证通过后，用原网址及密码登录，核对节点、订阅、用户和探针。原生 TLS 的证书、端口和入口会保留。
+5. 镜像下载、离线包或证书校验失败时，原运行配置保持不变。替换后的启动或本机检查失败时尝试恢复配置和原服务，具体结果会打印出来。
 
-在服务器重新运行[管理菜单](#服务器管理菜单)的下载命令。默认项目 `nodehub` 有容器时，安装脚本会从 Docker 查找原清单，即使你在另一个目录执行也会回到原目录。容器已移除时，请将原清单所在目录的绝对路径作为第一个参数传入。升级前建议另行[备份数据库和主密钥](BACKUP.md)。
-
-v0.1.11 沿用 v0.1.10 的数据格式。原管理入口、节点、订阅、设备链接与探针配置可继续使用。探针采样表和用户、链路相关字段自 v0.1.8 起加入，跨多个版本升级前请先备份。
-
-在线升级使用菜单 u 或 nh --update，会检查 GitHub 最新正式版并核对安装脚本的校验值，继续使用原入口、端口和数据卷。直接运行旧安装包的 --upgrade 只会使用该包的固定版本。旧脚本不会覆盖更新版本的应用。离线升级请运行新版离线包并选 u。
-
-只修改地址或端口时使用菜单 c，或以下命令。会复用当前已安装镜像，不下载发行文件，也不拉取镜像。入口没有变化时保持原容器运行。
+配置回退不恢复数据库。v0.1.12 沿用 v0.1.11 的数据格式。跨越有数据迁移的版本时，须使用升级前数据库备份恢复，并核对授权。
 
 ```sh
-nh --reconfigure --domain https://panel.example.org:8443/ --port 8969
+# 在线检查和升级，不更换入口
+nh --update
+
+# 离线包原地升级，保留入口与数据
+sh /绝对路径/nodehub-v0.1.12-docker/install.sh --upgrade
 ```
 
-同机反代上游设为 http://127.0.0.1:8969。容器化反代请参阅上方的共享网络说明。已有 Funnel 在切换入口或修改上游前，应先核对并关闭原公网转发。更换浏览器入口后，若订阅也使用旧域名或端口，请核对系统设置中的订阅地址，更新客户端链接的主机和端口并保留原授权路径。
+修改入口独立执行，使用 `nh` 中的 `c` 或 `--reconfigure`。入口完全相同时保持原容器。重配不拉取、升级或降级镜像。
 
-- 支持 v0.1.1 至 v0.1.11 的标准清单。在线脚本使用 GHCR，离线包使用内置镜像。自定义清单、项目名、挂载或额外环境变量请按下方步骤合并。
-- 保留 `nodehub_nodehub-data`、管理员密码、节点和设备链接。容器重建时服务短暂中断，需要重新登录。仅剩带有正确项目标签的数据卷时，请用新版安装包的 --upgrade 和显式入口重建容器。只有清单或网络时，显式指定升级和入口会新建空卷，请先确认数据位置。
-- 拉取成功才会替换配置。原清单和 `.env` 备份在项目目录的 `.nodehub-backup.*` 中。这是配置备份，数据库和主密钥需要单独备份。启动检查失败会还原配置，若原容器正在运行且有原清单，还会尝试启动旧服务。请核对输出中的实际端口和 HTTPS 验证结果。
-- 本机检查成功后，原项目目录中可识别的官方旧版 `install-online.sh` 或 `install.sh` 会先备份，再链接到当前菜单。自定义脚本和已有符号链接保留原样。管理命令使用项目目录内的独立脚本，离线升级仍需保留离线包。
+更换域名、协议或端口后，浏览器收藏和已分发设备链接不会自动改写。同步更换 URL 的地址部分并保留原订阅授权路径，同时检查网页「系统设置」中的公开订阅根地址。
 
-### 手动合并自定义配置
+## Docker 离线安装包
 
-从旧版升级时，在原来的项目目录操作，先[备份数据库和主密钥](BACKUP.md)。保留原 `.env`、Compose 项目名和数据卷。默认卷名为 `nodehub_nodehub-data`。如果之前改过端口、挂载或其他服务设置，请将自定义项合并到新 Compose 文件。
-
-在线镜像用户可下载新版清单进行核对，然后替换原文件。下面假设之前使用的是 `compose.ghcr.yaml`，若实际文件名为 `compose.yaml`，请替换命令中的对应文件名。
+在可联网的机器下载 `nodehub-v0.1.12-docker.zip` 并传到服务器。包内包含双架构预构建镜像、同一套菜单、Compose、反代示例、部署与恢复说明。服务器无需从镜像仓库下载，也无需现场构建。
 
 ```sh
-cp -n compose.ghcr.yaml compose.ghcr.yaml.before-v0.1.11
-curl -fL https://github.com/mini3535/nodehub/releases/download/v0.1.11/compose.ghcr.yaml -o compose.ghcr.yaml.new
-# 核对 .new 文件并合并自定义设置后，再替换旧文件。
-mv compose.ghcr.yaml.new compose.ghcr.yaml
-docker compose -f compose.ghcr.yaml pull
-docker compose -f compose.ghcr.yaml up -d --wait
+unzip nodehub-v0.1.12-docker.zip
+cd nodehub-v0.1.12-docker
+sha256sum -c SHA256SUMS
+sh ./install.sh
 ```
 
-离线镜像用户先校验并载入同架构新版镜像，然后在原目录更新 `compose.yaml`，运行 `docker compose up -d --wait --no-build --pull never`。检查容器健康后，用原管理员密码登录，核对节点、订阅和已有设备链接。勿使用 `docker compose down -v`。
+安装器按本机架构载入镜像并核对完整清单。首次安装仍默认保存到 `~/nodehub`，可将其他绝对路径传给 `install.sh`。解压包本身不会被当作数据库目录。菜单与联网安装的四种入口一致，Funnel 和公网入口检查仍需要相应网络服务。
 
-## 配置速查
+## 在服务器面板手动使用 Compose
 
-Docker 项目使用 `NODEHUB_BIND` 和 `NODEHUB_PORT` 控制宿主机发布入口，容器内端口保持 8787。以下是服务进程的设置。
+自动管理器适用于标准单实例部署。已有自定义 Compose、多个清单或非标准挂载时，请保留原配置并按本节合并，无需删除原服务。
 
-| 启动参数 | 环境变量 | 行为 |
-| --- | --- | --- |
-| `-addr` | `ADDR`，其次 `PORT` | 默认 `127.0.0.1:8787`。只填端口时绑定本机 |
-| `-data` | `DATA_DIR` | 默认 `./data`，容器为 `/data` |
-| `-key-file` | `KEY_FILE` | 可选外部主密钥，缺省自动创建 `master.key` |
-| `-setup-key` | `REQUIRE_SETUP_KEY` | 首次初始化使用一次性密钥。非回环、启用安全 Cookie 或指定公开根地址时强制要求 |
-| `-secure-cookie` | `COOKIE_SECURE` | 通过 HTTPS 管理时启用 |
-| `-public-url` | `PUBLIC_BASE_URL` | 只用于首次创建数据库，后续在系统设置修改。禁止路径、用户名、查询和片段 |
-| `-healthcheck` | 无 | 向本机服务检查 `/healthz`，成功退出码为 0 |
-| `-probe ./probe.json` | 无 | Linux 独立探针模式，仅运行资源采集和上报，需单独使用 |
-| `-version` | 无 | 打印版本并退出 |
+### 可信网络 HTTP 示例
 
-## 常见问题
+从对应发行版下载 `compose.ghcr.yaml`，保存为 `compose.yaml`，同目录创建 .env。
 
-- **容器健康但浏览器无法打开**。运行 `docker compose port nodehub 8787` 检查映射。若显示 `127.0.0.1`，需要同机反代或隧道。IP 直连还要核对实际端口、云安全组和入站来源。域名方式请核对 DNS、证书与反代上游。
-- **来源校验失败**。确认反代保留原始 Host，端口和协议正确。启用安全 Cookie 时管理页需要 HTTPS。
-- **设备收到 404**。核对下载域名、转发路径、链接是否过期或已被撤销，必要时重发。不要将完整链接写入日志。
-- **空组无法发布**。检查分组内节点是否启用、是否被手动移出。之前成功发布的快照保持不变。
-- **解密失败或目录已占用**。核对密钥和数据目录，确认只有一个实例。不要删除数据库或重新生成原始密钥。参见[恢复说明](BACKUP.md)。
+```dotenv
+NODEHUB_BIND=0.0.0.0
+NODEHUB_PORT=8969
+COOKIE_SECURE=false
+PUBLIC_BASE_URL=
+NODEHUB_ENTRY=direct
+NODEHUB_HOST=你的服务器IPv4或域名
+NODEHUB_HTTPS_PORT=
+```
 
+```sh
+docker compose pull
+docker compose up -d --wait
+```
 
-## 转换页的网络需求
+面板中的项目名和容器端口保持原值，浏览器打开 `http://地址:8969/`。使用已有反代时改为 `NODEHUB_BIND=127.0.0.1`、`COOKIE_SECURE=true` 并按选择 2 配置站点。
 
-粘贴、文件和节点库转换在本实例完成，运行时无需第三方转换服务。使用「读取并预览」时，服务器需要解析域名、访问目标公网 HTTPS 端口，并具备准确的系统时间。上游返回网页、过期证书、重定向或内网地址时会停止读取。也可以改用离线文件。无需为此公开管理 API 或额外端口。
+### 手动独立 HTTPS
 
-## 部署方式参考
+在同目录创建 `tls`，复制证书链为 `tls/cert.pem`、私钥为 `tls/key.pem`，限制为服务用户可读。在普通 rootful Docker 上使用 UID/GID `10001:10001`，rootless 环境按实际映射调整。再配置。
 
-本版参考 [Beszel 安装文档](https://beszel.dev/guide/getting-started)、[Komari 安装文档](https://www.komari.wiki/en/install/quick-start) 中的独立服务、固定端口和持久化部署方式，并按照 [Docker Compose 网络文档](https://docs.docker.com/compose/how-tos/networking/) 说明容器间使用服务名访问。安装、入口重配、服务状态和程序升级分别处理。
+```dotenv
+NODEHUB_BIND=0.0.0.0
+NODEHUB_PORT=18443
+COOKIE_SECURE=true
+NODEHUB_ENTRY=tls
+NODEHUB_HOST=panel.example.org
+NODEHUB_HTTPS_PORT=18443
+NODEHUB_TLS_DIR=./tls
+TLS_CERT_FILE=/tls/cert.pem
+TLS_KEY_FILE=/tls/key.pem
+TLS_HOSTNAME=panel.example.org
+```
 
-参考用于梳理流程，没有复制这些项目的代码。NodeHub 管理容器无需挂载 Docker socket。
+```sh
+sudo chown -R 10001:10001 ./tls
+sudo chmod 700 ./tls
+sudo chmod 400 ./tls/cert.pem ./tls/key.pem
+docker compose up -d --wait
+```
+
+证书文件更新后手动重启服务以载入。普通用户无法直接改写已限制权限的副本时，通过管理员操作，或使用安装器的证书重配功能。不要提交证书、私钥、数据库或 .env。
+
+## 网站打不开时
+
+先运行 `nh` 选择 `d`。诊断会区分域名解析失败、连接失败、超时、TLS 握手、证书不受信任、版本或实例不匹配、首页路由错误。
+
+| 现象 | 核对位置 |
+| --- | --- |
+| HTTP 可以打开，改成 https 后失败 | 选择 1 提供 HTTP。使用选择 2、3 或 4 后再访问 HTTPS |
+| 独立 HTTPS 无法启动 | 证书链、私钥、名称、有效期、服务用户读取权限和所选端口 |
+| 反代返回 502 | 核对上游协议、端口和共享 Docker 网络。选择 2 使用 HTTP 上游 |
+| 域名可达但实例标记不符 | 请求到达其他网站或 NodeHub 实例，核对反代目标 |
+| 本机健康，外网超时 | 所选 TCP 端口的云安全组、防火墙、NAT 和 DNS A/AAAA 记录 |
+| 已有管理员却要求重新初始化 | 检查项目名、数据卷和目录，勿继续创建账号覆盖问题 |
+| 旧安装菜单仍出现 | 重新运行本页稳定入口，选择 `n` 修复持久管理器及快捷命令 |
+
+HTTPS 入口检查失败时，管理器返回状态码 2，并明确显示待核对网址，已运行的本机服务保留。它不会把填入的域名标为已经部署成功。独立 TLS 的本机证书或首页检查失败，则属于服务验证失败，已有实例会尝试配置回退。
+
+如只有域名但没有反代，运行 `nh` 选 `c → 1` 改为受限 HTTP，或 `c → 3` 配置独立 HTTPS，无需删除数据卷或重新初始化。
+
+## 二进制与 systemd
+
+从对应发行版下载 Linux AMD64 或 ARM64 程序包，在独立目录解压。直接运行时默认只监听本机，数据目录为 `./data`。
+
+```sh
+./nodehub -addr 127.0.0.1:8787 -data /var/lib/nodehub
+```
+
+独立 TLS 可使用以下参数，目录和证书需允许服务用户读取。
+
+```sh
+./nodehub -addr 0.0.0.0:18443 -data /var/lib/nodehub \
+  -tls-cert /etc/nodehub/fullchain.pem \
+  -tls-key /etc/nodehub/privkey.pem \
+  -tls-name panel.example.org
+```
+
+启用 TLS 自动使用 Secure Cookie。先用相同证书参数加 `-check-tls` 可只检查证书。服务示例见 [nodehub.service](../deploy/nodehub.service)，按实际程序、状态目录、服务账号与入口调整。systemd 与 Docker 的管理方式分开使用。
+
+## 订阅、探针和访问边界
+
+面板、设备订阅和探针上报共享同一入口。登录后在「系统设置」填写客户端实际能访问的公开订阅根地址，保留 HTTPS 的自定义端口。设备 URL 中的 token 等同下载凭据，应按设备签发并妥善保管。
+
+若只公开设备订阅，保留管理面板在可信网络，使用 [Caddyfile](../deploy/Caddyfile) 中仅放行 `/s/*` 的示例。探针通过网页下载配置并主动上报，无需开放探针侧的入站端口。操作见[面板说明](PANEL.md)。
+
+## 官方参考
+
+- [Docker 端口发布与回环绑定](https://docs.docker.com/engine/network/port-publishing/)
+- [Docker Compose 服务](https://docs.docker.com/reference/compose-file/services/)
+- [Tailscale Funnel 命令、端口与授权](https://tailscale.com/docs/reference/tailscale-cli/funnel)
