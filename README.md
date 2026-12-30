@@ -2,9 +2,9 @@
 
 把自建节点转换为 Clash Verge Rev、OpenClash 等客户端可用的配置，或为每台设备生成能单独撤销的订阅链接。自托管版还能监控 Linux 主机、编排多跳链路，给家人或团队成员分配各自的订阅。
 
-**v0.1.10** · 中文界面 · 单管理员与独立订阅用户 · Go 单进程 · SQLite · Apache-2.0
+**v0.1.11** · 中文界面 · 单管理员与独立订阅用户 · Go 单进程 · SQLite · Apache-2.0
 
-[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.10/nodehub-v0.1.10-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
+[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.11/nodehub-v0.1.11-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
 
 | 想要做什么 | 选择 |
 | --- | --- |
@@ -14,23 +14,25 @@
 
 ## 快速开始
 
-在 **Linux 服务器** 的网页终端或 SSH 运行一次。新装、升级和换端口都用这一条命令。需要 Docker Engine 28+、支持 `up --wait` 的 Compose 插件、curl 和 sha256sum。
+在 **Linux 服务器** 的网页终端或 SSH 运行以下命令。需要 Docker Engine 28+、Docker Compose 插件、curl 和 sha256sum。常用操作都在同一个管理菜单内。
 
 ```sh
 curl -fsSL --retry 3 https://github.com/mini3535/nodehub/releases/latest/download/install-online.sh -o ~/nodehub.sh && sh ~/nodehub.sh
 ```
 
-**80、443 已被占用**时，可以选 **3**，输入服务器 IPv4 和空闲端口，例如 `8969`。先在云安全组把该端口的 TCP 入站来源限制为自己的 IP，再输入 `yes`。在可信网络用浏览器打开菜单给出的 `http://服务器IP:8969/`。端口冲突可以当场重选，其他网站继续运行。
+首次安装可按实际条件选择入口。
 
-| 选择 | 适用情况 | 浏览器地址示例 |
+| 选择 | 所需条件 | 浏览器打开的地址 |
 | --- | --- | --- |
-| 1 · 使用已有 HTTPS 反代 | 已有域名和证书，反代监听 8443，上游设为 `http://127.0.0.1:8969`。两个端口可分别指定 | `https://panel.example.org:8443/` |
-| 2 · 免自有域名 HTTPS | 用自己的 [Tailscale](https://tailscale.com/download/linux) 账号授权 Funnel。公网端口可选 443、8443、10000，登录页公开 | `https://设备名.网络名.ts.net:8443/` |
-| 3 · IP + 自选端口 | 限可信网络，HTTP 明文传输。公网长期使用建议选 HTTPS | `http://192.0.2.10:8969/` |
+| 3 · 直接打开网站 | IPv4 或解析到服务器的域名，加一个空闲端口。HTTP 仅供可信网络，安全组应限制来源 | http://服务器地址:8969/ |
+| 1 · 对接已有 HTTPS 反代 | 已有证书和监听中的反代。可直接粘贴完整网址，单独设置上游端口 | https://panel.example.org:8443/ |
+| 2 · 免自有域名 HTTPS | 自己的 Tailscale 账号，完成 Funnel 授权。公网端口可选 443、8443、10000 | https://设备名.网络名.ts.net:8443/ |
 
-**已有 NodeHub** 可选 `0` 保留入口原地升级，或直接选 `1`、`2`、`3` 更换入口。标准部署沿用原数据卷、账号、节点和设备授权。首次设置在菜单选 `k` 查看一次性密钥，已有管理员用 `admin` 和原密码登录。升级前请[备份数据库和主密钥](docs/BACKUP.md)。
+**80、443 已被占用**时，选择 3 并设置空闲端口。其他网站继续使用原端口。选择 1 前，请确认已创建 HTTPS 站点。菜单只对接已有反代，填入域名不会自动配置证书或转发。直连的域名也需先解析到服务器。
 
-**下次打开** 直接用浏览器收藏的管理网址，关掉终端后服务继续运行。在服务器输入 `sh ~/nodehub.sh` 可重新打开菜单。选 `s` 查看网址和状态，选 `n` 添加快捷命令 `nh`，若已占用则尝试 `nhub`。菜单还可以看日志、启动、停止或重启。
+**已有服务**直接进入管理菜单。回车只查看状态，选 c 修改入口或端口，选 u 检查最新正式版并升级。修改入口沿用当前应用镜像和数据卷，账号、节点和设备授权保留。首次设置选 k 查看一次性密钥，已有管理员用 admin 和原密码登录。
+
+**下次使用**直接打开浏览器收藏的网址。安装器自动保存独立管理脚本并创建 nh 快捷命令，名称被占用时尝试 nhub。命令目录不可用时会显示完整脚本路径。删除最初下载的 ~/nodehub.sh 不影响已创建的命令。服务器管理命令可查看网址、诊断故障、看日志、升级、启停和更换端口。关闭终端后服务继续运行。
 
 [端口和反代配置](docs/DEPLOY.md#选择端口与核对网址) · [免域名 HTTPS](docs/DEPLOY.md#选择-tailscale-funnel) · [原地升级](docs/DEPLOY.md#升级现有部署) · [离线部署](docs/DEPLOY.md#docker-离线安装包)
 
@@ -87,7 +89,7 @@ curl -fsSL --retry 3 https://github.com/mini3535/nodehub/releases/latest/downloa
 
 ## 当前范围
 
-| 功能 | v0.1.10 |
+| 功能 | v0.1.11 |
 | --- | --- |
 | 转换 | Mihomo 完整配置、仅节点 Provider、sing-box JSON、逐行分享链接和通用 Base64 |
 | 节点库 | VLESS、VMess、Trojan、AnyTLS、Shadowsocks、SOCKS5、Hysteria2、TUIC 的常用参数。支持卡片、列表、拖动排序、标签、分组、批量管理和本地字段检查 |

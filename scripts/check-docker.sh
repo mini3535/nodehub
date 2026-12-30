@@ -47,7 +47,7 @@ nodehub_reject_install() {
 }
 nodehub_reject_install --ip 256.0.0.1
 nodehub_reject_install --ip 127.0.0.1
-nodehub_reject_install --domain https://panel.example.org
+nodehub_reject_install --domain https://panel.example.org/path
 nodehub_reject_install --domain '-panel.example.org'
 nodehub_reject_install --port 65536
 nodehub_reject_install --https-port 8443
@@ -85,7 +85,24 @@ grep -q '发现已有' "$install_output"
 grep -qx 'NODEHUB_PORT=8787' "$offline_dir/.env"
 printf '%s\n' 'Loopback bind, validation and protection of an existing container or volume passed.'
 
-nodehub_install --upgrade --ip "$host_ip" --port 18787 --confirm-ip
+before_id=$(docker inspect -f '{{.Image}}' "$(docker compose -f "$manifest" ps -q nodehub)")
+nodehub_install --reconfigure --direct "$host_ip" --port 18787 --confirm-ip
+test "$(docker inspect -f '{{.Image}}' "$(docker compose -f "$manifest" ps -q nodehub)")" = "$before_id"
+! grep -q '载入\|拉取\|下载并核对' "$install_output"
+# A no-op reconfiguration must leave the same container running.
+before_container=$(docker compose -f "$manifest" ps -q nodehub)
+nodehub_install --reconfigure
+test "$(docker compose -f "$manifest" ps -q nodehub)" = "$before_container"
+# A missing HTTPS proxy must fail its entry check, then allow direct repair.
+set +e
+sh "$bundle/install.sh" "$offline_dir" --reconfigure --domain https://panel.example.invalid:4856/ >"$install_output" 2>&1
+failed_rc=$?
+set -e
+test "$failed_rc" = 2
+grep -q 'HTTPS 网站尚未就绪' "$install_output"
+grep -q 'c → 3' "$install_output"
+nodehub_install --reconfigure --direct "$host_ip" --port 18787 --confirm-ip
+test "$(docker inspect -f '{{.Image}}' "$(docker compose -f "$manifest" ps -q nodehub)")" = "$before_id"
 grep -Fq "http://$host_ip:18787/" "$install_output"
 origin="http://$host_ip:18787"
 nodehub_http "$origin/" | grep '<title>NodeHub' >/dev/null

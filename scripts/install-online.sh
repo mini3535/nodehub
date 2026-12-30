@@ -2,12 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.10
+version=0.1.11
 # The ZIP build changes only the image source. Both editions use this menu.
 offline=false
 bundle=
-compose_sha256=ed3589647921e9867f45527bd52a12baa50d39a6a00dc948a6613d6f878430b8
-offline_sha256=0b0aa8e41a7bee5ea4ec5b331e41db2058f56b793e3bb48eeeb508bfdb1bd334
+compose_sha256=717196d165dcbbb425e6c8c7f47a2c8f004b7e606c2186baf0ab7d15b62fa08e
+offline_sha256=ca8bee590978190ed4427a21f6ea59578fa09df3cda6e236d08ea18e7c1c1b87
 project=nodehub
 mode=
 host=
@@ -26,6 +26,10 @@ funnel_confirmed=false
 work=
 locked=false
 upgrade=false
+reconfigure=false
+update=false
+installed_version=
+expected_version=
 existing=false
 manifest=compose.yaml
 backup=
@@ -39,8 +43,12 @@ NodeHub 服务器管理菜单。请在 Linux 服务器上运行。
 用法  sh 脚本名 [项目目录] [选项]
 无参数时显示中文菜单，已有实例可以改入口或保留原配置。
 
-  --upgrade              原地升级，默认沿用已有入口，可同时指定新入口和端口
-  --domain 域名          使用已有 HTTPS 反代，保留本机绑定
+  --update               检查最新正式版并原地升级，沿用入口和数据
+  --upgrade              升级到当前安装包版本，沿用已有入口
+  --reconfigure          只修改入口或端口，保持当前应用版本
+  --diagnose             检查服务与入口，提供故障提示
+  --direct 地址          通过域名或 IPv4 和自选端口直接访问 HTTP
+  --domain 网址          对接已有 HTTPS 反代，可粘贴完整网址
   --https-port 端口      已有反代的浏览器 HTTPS 端口，默认 443
   --status               检查已安装服务和保存的网址，不重新部署
   --ip 服务器IPv4        明文 HTTP，仅供已限制来源的可信网络使用
@@ -93,7 +101,7 @@ confirm() {
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -h|--help) action_help; exit 0 ;;
-        --ip|--domain)
+        --ip|--domain|--direct)
             [ "$#" -ge 2 ] || fail "$1 缺少地址。"
             choose_mode "${1#--}"
             host=$2
@@ -115,6 +123,9 @@ while [ "$#" -gt 0 ]; do
             https_set=true
             shift ;;
         --status) action=s ;;
+        --diagnose) action=d ;;
+        --reconfigure) reconfigure=true ;;
+        --update) update=true ;;
         /*) [ -z "$directory" ] || fail '只能指定一个安装目录。'; directory=$1 ;;
         --upgrade) upgrade=true ;;
         --confirm-ip) ip_confirmed=true ;;
@@ -124,6 +135,46 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
+# Normalize browser addresses without evaluating user input.
+normalize_domain() {
+    value=$(printf '%s' "$host" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    case "$value" in https://*) value=${value#https://} ;; *://*) return 1 ;; esac
+    value=${value%/}
+    address_port=
+    case "$value" in *:*)
+        address_port=${value##*:}
+        value=${value%:*}
+        valid_port "$address_port" || return 1
+        [ "$https_set" = false ] || [ "$https_port" = "$address_port" ] || return 1
+        ;;
+    esac
+    valid_domain "$value" || return 1
+    if [ -n "$address_port" ]; then https_port=$address_port; https_set=true; fi
+    host=$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')
+}
+normalize_direct() {
+    value=$(printf '%s' "$host" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    case "$value" in http://*) value=${value#http://} ;; *://*) return 1 ;; esac
+    value=${value%/}
+    address_port=
+    case "$value" in *:*)
+        address_port=${value##*:}
+        value=${value%:*}
+        valid_port "$address_port" || return 1
+        [ "$port_set" = false ] || [ "$port" = "$address_port" ] || return 1
+        ;;
+    esac
+    case "$value" in localhost|*.localhost|*.local) return 1 ;; esac
+    valid_ipv4 "$value" || valid_domain "$value" || return 1
+    if [ -n "$address_port" ]; then port=$address_port; port_set=true; fi
+    host=$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')
+}
+[ "$mode" != domain ] || normalize_domain || fail '请输入 HTTPS 域名或完整根网址，不能包含路径、密码或冲突的端口。'
+[ "$mode" != direct ] || normalize_direct || fail '请输入 IPv4、域名或 http://地址:端口/。'
+[ "$reconfigure" = false ] || { [ "$upgrade" = false ] && [ "$update" = false ]; } || fail '修改入口与应用升级请分开执行。'
+[ "$update" = false ] || { [ "$upgrade" = false ] && [ -z "$mode" ] && [ "$port_set" = false ] &&
+    [ "$https_set" = false ] && [ "$funnel_port_set" = false ] && [ "$ip_confirmed" = false ] && [ "$funnel_confirmed" = false ]; } || fail '--update 不接受入口或版本参数。'
+
 [ "$(uname -s)" = Linux ] || fail '请在部署 NodeHub 的 Linux 服务器上打开菜单。'
 need docker
 need curl
@@ -131,7 +182,8 @@ need sha256sum
 if [ -n "$action" ]; then
     [ -z "$mode" ] && [ "$port_set" = false ] && [ "$https_set" = false ] &&
         [ "$funnel_port_set" = false ] && [ "$upgrade" = false ] &&
-        [ "$ip_confirmed" = false ] && [ "$funnel_confirmed" = false ] || fail '--status 不接受部署参数。'
+        [ "$ip_confirmed" = false ] && [ "$funnel_confirmed" = false ] &&
+        [ "$reconfigure" = false ] && [ "$update" = false ] || fail '--status 不接受部署参数。'
 fi
 # Only use the Docker Engine on this server. Ignore custom Compose settings.
 [ -z "${DOCKER_HOST:-}" ] || fail '请取消 DOCKER_HOST 并使用服务器本机 Docker context。'
@@ -158,6 +210,8 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        ed3589647921e9867f45527bd52a12baa50d39a6a00dc948a6613d6f878430b8|\
+        0b0aa8e41a7bee5ea4ec5b331e41db2058f56b793e3bb48eeeb508bfdb1bd334|\
         c29013e59ff9397fdad7eeba9cb55ecd0ec40502f5b61db9982faca0b02824ae|\
         c3f3a82f01a7bf293c10736f0103b5b059c9b879c07003bf2c64b6c02cf31c03|\
         695fc4aba06051fd1cbc42a5f418093cfff40ce748768bc7195ed42acf38a2f0|\
@@ -333,7 +387,7 @@ choose_port() {
         done
     fi
     case "$mode" in
-        ip) label='浏览器直连端口（例如 8969）' ;;
+        ip|direct) label='浏览器直连端口（例如 8969）' ;;
         domain) label='NodeHub 本机端口，供反代连接' ;;
         *) label='NodeHub 本机端口' ;;
     esac
@@ -381,6 +435,7 @@ load_entry() {
                 case "$previous_host:$previous_https" in *.*.ts.net:443|*.*.ts.net:8443|*.*.ts.net:10000) ;; *) fail '请核对原 Funnel 入口。' ;; esac
             fi ;;
         ip:0.0.0.0:false) valid_ipv4 "$previous_host" || fail '请核对保存的 IP 地址。' ;;
+        direct:0.0.0.0:false) valid_ipv4 "$previous_host" || valid_domain "$previous_host" || fail '请核对保存的直连地址。' ;;
         *:127.0.0.1:false) previous_mode=local; previous_host=; previous_https= ;;
         *) previous_mode=unknown; previous_host=; previous_https= ;;
     esac
@@ -390,7 +445,7 @@ previous_origin() {
     host=$previous_host
     case "$previous_mode" in
         domain|funnel) https_origin "$previous_https" ;;
-        ip) origin="http://$host:$port" ;;
+        ip|direct) origin="http://$host:$port" ;;
         local) origin="http://127.0.0.1:$port" ;;
         *) origin= ;;
     esac
@@ -405,67 +460,79 @@ show_existing() {
 }
 access_menu() {
     interactive=true
-    printf '\nNodeHub v%s · 服务器安装与升级\n' "$version" >&2
-    if [ "$offline" = true ]; then printf '%s\n' '使用离线包内的镜像。' >&2; fi
-    if [ "$existing" = true ]; then show_existing >&2; fi
+    printf '\nNodeHub v%s · 服务器管理\n' "$version" >&2
+    if [ "$offline" = true ]; then printf '%s\n' '应用升级使用此离线包。' >&2; fi
+    if [ "$existing" = true ]; then
+        show_existing >&2
+        printf '项目目录  %s\n' "$PWD" >&2
+        printf '%s\n' '' '  s. 网址与状态（默认）    d. 诊断打不开的问题' \
+            '  c. 修改访问方式或端口    u. 升级应用，保留入口和数据' \
+            '  l. 最近日志              k. 首次初始化密钥' \
+            '  b. 启动    r. 重启       t. 停止    n. 修复快捷命令' '  q. 退出' >&2
+        while :; do
+            ask '选择管理操作 [s]。 '
+            case "${answer:-s}" in
+                s|d|l|k|b|r|t|n) action=${answer:-s}; return ;;
+                c) if [ -n "$containers" ]; then reconfigure=true; else upgrade=true; fi; break ;;
+                0|u)
+                    if [ "$found" = false ] && [ -z "$containers" ]; then
+                        printf '%s\n' '仅发现保留的数据卷，选 c 重新设置入口并恢复服务。' >&2
+                        continue
+                    fi
+                    if [ "$offline" = true ]; then upgrade=true; mode=keep; else update=true; fi
+                    return ;;
+                q) exit 0 ;;
+                *) printf '%s\n' '请选择菜单中列出的操作。' >&2 ;;
+            esac
+        done
+    fi
     for common_port in 80 443; do
-        if port_taken "$common_port"; then printf '端口 %s 已被占用，原服务不受影响。\n' "$common_port" >&2; fi
+        if port_taken "$common_port"; then printf '端口 %s 已被占用，可使用其他空闲端口。\n' "$common_port" >&2; fi
     done
     printf '%s\n' '' '选择浏览器访问方式' \
-        '  1. 使用已有 HTTPS 反代 · 域名和浏览器端口' \
-        '  2. 免自有域名 HTTPS · Tailscale Funnel，需账号授权' \
-        '  3. IP + 自选端口 · HTTP 直连，仅限可信网络' >&2
-    default=q
-    if [ -n "$named" ] && { [ "$found" = true ] || [ -n "$containers" ]; }; then
-        default=0
-        printf '%s\n' '' '管理已有服务' '  0. 保持原入口和端口，直接升级' >&2
-    fi
-    if [ -n "$containers" ]; then
-        printf '%s\n' '  s. 网址与状态    l. 最近日志    k. 读取首次初始化密钥' \
-            '  b. 启动          r. 重启        t. 停止' >&2
-    fi
-    if [ "$launcher" = "${HOME:-}/nodehub.sh" ] && [ -n "$containers" ]; then
-        printf '%s\n' '  n. 添加菜单快捷命令（优先 nh，已占用则用 nhub）' >&2
-    fi
-    printf '%s\n' '  q. 退出' >&2
+        '  3. 直接打开网站 · IP 或域名 + 自选端口，HTTP' \
+        '  1. 对接已有 HTTPS 反代 · 需先配置证书和转发' \
+        '  2. 免自有域名 HTTPS · Tailscale Funnel，需账号授权' '  q. 返回并退出' >&2
     while :; do
-        ask "选择访问方式或管理操作 [$default]。 "
-        case "${answer:-$default}" in
-            0) [ "$default" = 0 ] || continue; mode=keep ;;
-            1) mode=domain ;;
-            2) mode=funnel ;;
-            3) mode=ip ;;
-            s|l|k|b|r|t) [ -n "$containers" ] || continue; action=$answer ;;
-            n) [ "$launcher" = "${HOME:-}/nodehub.sh" ] && [ -n "$containers" ] || continue; action=n ;;
+        ask '选择访问方式 [q]。 '
+        case "${answer:-q}" in
+            1) mode=domain; break ;;
+            2) mode=funnel; break ;;
+            3) mode=direct; break ;;
             q) exit 0 ;;
-            *) printf '%s\n' '请选择菜单中列出的选项。' >&2; continue ;;
+            *) printf '%s\n' '请选择菜单中列出的选项。' >&2 ;;
         esac
-        break
     done
     if [ "$mode" = domain ]; then
-        printf '%s\n' '此方式要求已有反代和 DNS。若只想用服务器 IP 加端口，请选 3。' >&2
+        printf '%s\n' '需要已配置的 HTTPS 站点。这里只对接反代，不会签发证书或创建站点。' \
+            '宿主机反代可用 127.0.0.1。容器反代须共享网络，不能用自身的 127.0.0.1。' >&2
+        suggested_host=
+        if [ "$previous_mode" = domain ]; then
+            suggested_host=$previous_host
+            if [ "$previous_https" != 443 ]; then suggested_host="$suggested_host:$previous_https"; fi
+            https_port=$previous_https
+        fi
         while :; do
-            ask '反代的域名（如 panel.example.org）。 '
-            host=$answer
-            if valid_domain "$host"; then break; fi
-            printf '%s\n' '只填域名，下一步填写端口。' >&2
+            ask "浏览器 HTTPS 网址或域名${suggested_host:+ [$suggested_host]}。 "
+            host=${answer:-$suggested_host}
+            if normalize_domain; then break; fi
+            printf '%s\n' '可填写 https://panel.example.org:8443/，只支持根路径。' >&2
         done
         if [ "$https_set" = false ]; then
-            if [ "$previous_mode" = domain ]; then https_port=$previous_https; fi
             while :; do
-                ask "反代已配置的浏览器 HTTPS 端口 [$https_port]，例如 8443。 "
+                ask "浏览器 HTTPS 端口 [$https_port]。 "
                 if valid_port "${answer:-$https_port}"; then https_port=${answer:-$https_port}; break; fi
                 printf '%s\n' '端口必须为 1 到 65535 的整数。' >&2
             done
         fi
-    elif [ "$mode" = ip ]; then
-        suggested_ip=
-        if [ "$previous_mode" = ip ]; then suggested_ip=$previous_host; fi
+    elif [ "$mode" = direct ]; then
+        suggested_host=
+        case "$previous_mode" in ip|direct|domain) suggested_host=$previous_host ;; esac
         while :; do
-            ask "电脑能访问的服务器 IPv4${suggested_ip:+ [$suggested_ip]}。 "
-            host=${answer:-$suggested_ip}
-            if valid_ipv4 "$host"; then break; fi
-            printf '%s\n' '请填服务器 IPv4 地址，端口下一步再选。' >&2
+            ask "浏览器能访问的服务器 IPv4 或域名${suggested_host:+ [$suggested_host]}。 "
+            host=${answer:-$suggested_host}
+            if normalize_direct; then break; fi
+            printf '%s\n' '可填 IPv4、域名或 http://地址:端口/。HTTP 不支持 https://。' >&2
         done
     elif [ "$mode" = funnel ] && [ "$funnel_port_set" = false ]; then
         if [ "$previous_mode" = funnel ]; then funnel_port=$previous_https; fi
@@ -482,13 +549,14 @@ access_menu() {
 # A parking page can return HTTP 200 for every path. Require both the
 # application's health marker and its actual login page on the same origin.
 probe() {
+    probe_rc=0
     probe_error='无法连接或证书校验失败'
     code=$(curl -q --noproxy '*' --proto "=${1%%:*}" --silent --connect-timeout 4 --max-time 7 \
-        --max-filesize 65536 --output /dev/null --dump-header "$work/headers" --write-out '%{http_code}' "$1/healthz") || return 1
+        --max-filesize 65536 --output /dev/null --dump-header "$work/headers" --write-out '%{http_code}' "$1/healthz" 2>"$work/curl-error") || { probe_rc=$?; return 1; }
     probe_error="健康检查返回 HTTP $code，未确认是 NodeHub"
     [ "$code" = 200 ] || return 1
     probe_error='网站可达，但未返回 NodeHub 的版本标记，可能是占位页或其他网站'
-    LC_ALL=C awk -v version="$version" '
+    LC_ALL=C awk -v version="${expected_version:-$version}" '
         { sub(/\r$/, "") }
         tolower($1) == "x-nodehub-version:" && NF == 2 && $2 == version { found=1 }
         END { exit !found }
@@ -509,9 +577,21 @@ probe() {
         --max-filesize 262144 --output "$work/index" --write-out '%{http_code}' "$1/") || return 1
     [ "$code" = 200 ] && grep -Fq '<title>NodeHub' "$work/index"
 }
+explain_failure() {
+    case "${probe_rc:-0}" in
+        6) printf '%s\n' '诊断结果  域名无法解析。请核对 DNS 的 A / AAAA 记录。' >&2 ;;
+        7) printf '%s\n' '诊断结果  目标端口没有接受连接。检查反代监听端口、Docker 映射和安全组。' >&2 ;;
+        28) printf '%s\n' '诊断结果  连接超时。检查云安全组、服务器防火墙和 NAT 端口转发。' >&2 ;;
+        35|52|56) printf '%s\n' '诊断结果  TLS 握手失败或连接被关闭。该端口可能未配置 HTTPS，请核对协议和监听服务。' >&2 ;;
+        60) printf '%s\n' '诊断结果  HTTPS 证书不受信任或域名不匹配。请配置有效证书，不要跳过验证。' >&2 ;;
+        *) printf '诊断结果  %s。\n' "$probe_error" >&2 ;;
+    esac
+    printf '%s\n' '本机服务通过检查，仅代表服务器上的 NodeHub 可运行。公网入口还需要独立验证。' >&2
+}
+
 report_entry() {
     case "$1" in
-        ip)
+        ip|direct)
             printf '\n管理面板  %s/\n' "$origin"
             printf '本机端口已验证。请在可信网络打开，确认安全组仅允许你的来源访问 TCP %s。\n' "$port" ;;
         domain|funnel)
@@ -519,12 +599,15 @@ report_entry() {
                 printf '服务器已通过 HTTPS 验证，在浏览器打开 %s/\n' "$origin"
                 printf '%s\n' '请再从外部网络确认可达。'
             else
-                printf '\n入口尚未通过 HTTPS 验证。%s。\n' "$probe_error" >&2
+                printf '\nHTTPS 网站尚未就绪。%s。\n' "$probe_error" >&2
+                explain_failure
                 printf '待核对地址  %s/\n请勿在未确认的网站输入密码或初始化密钥。\n' "$origin" >&2
                 if [ "$1" = domain ]; then
                     printf '请将 %s 解析到服务器，核对 HTTPS 证书和反代端口 %s。\n' "$host" "$https_port" >&2
                     printf '同机反代上游  http://127.0.0.1:%s  保留原始 Host 和端口。\n' "$port" >&2
-                    printf '%s\n' '没有反代时，可重新打开菜单，选 2 使用 Funnel，或选 3 在可信网络直连。' >&2
+                    printf '%s\n' '若反代在 Docker 内，127.0.0.1 指向反代容器本身。请使用共享网络和 nodehub:8787。' \
+                        '没有 HTTPS 反代时，打开菜单选 c → 3 改为 HTTP 直连，或选 c → 2 使用 Funnel。' \
+                        '修改入口保留账号和节点，无需重装。' >&2
                 else
                     printf '%s\n' '请检查 tailscale funnel status、DNS 和设备授权。' >&2
                 fi
@@ -538,7 +621,7 @@ report_entry() {
 # after the replacement is healthy. Never follow or replace a custom link.
 retire_installer() {
     old=$1
-    [ -f "$old" ] && [ ! -L "$old" ] && [ -f "$launcher" ] || return 0
+    [ -f "$old" ] && [ ! -L "$old" ] && [ -f "$manager" ] || return 0
     digest=$(sha256sum "$old") || return 1
     case "$old:${digest%% *}" in
         install-online.sh:1e7ef6f7546952f7baf701a585e600c5b0bc5ab9f79196aca5388f9aa6beb689|\
@@ -557,38 +640,80 @@ retire_installer() {
         install.sh:8fd80a8cb6abab8b400c65859cf30068c856149abe42c75d4dcd2fa9ba6aee1d|\
         install.sh:9fd21d3bb604441ff43ac98ca00b4babdbfb8d105dc2d89c6bdf0694d47ce0eb|\
         install.sh:d78741fdc0cee47d75a9bd0a9df21dd7790b0f9a3439d133219cc28d3a8ec49e) ;;
+        install-online.sh:0d4fd968fd59d85768c5050b2f6e24a8fbfccb5e28fca05e7e7583986d2e46cb) ;;
+        install.sh:5e751c5543a1f4890197d9891bde65539842d65e4f85ce121ba7bfb4cd41863a) ;;
         *) return 0 ;;
     esac
-    cp -p "$old" "$backup/$old" && ln -s "$launcher" "$work/$old" &&
+    cp -p "$old" "$backup/$old" && ln -s "$manager" "$work/$old" &&
         [ ! -L "$old" ] && [ "$(sha256sum "$old")" = "$digest" ] &&
         mv -f "$work/$old" "$old" || return 1
     printf '已将 %s 切换到新菜单，原脚本已备份。\n' "$old"
 }
-# Install a launcher only on explicit request. Never replace an existing command.
+# Persist a manager independently of the downloaded installer.
+shell_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 shortcut() {
+    manager=$PWD/.nodehub-manager.sh
+    case "$manager" in *'
+'*) return 1 ;; esac
+    if [ "$launcher" != "$manager" ]; then
+        [ ! -L "$manager" ] || return 1
+        if [ -e "$manager" ]; then
+            [ -f "$manager" ] && grep -Fqx '# Install or upgrade one NodeHub instance on a Linux server with local Docker.' "$manager" || return 1
+        fi
+        temp=$(mktemp ./.nodehub-manager.XXXXXXXX) || return 1
+        sed 's/^offline=true$/offline=false/' "$launcher" > "$temp" && chmod 700 "$temp" && mv -f "$temp" "$manager" || { rm -f "$temp"; return 1; }
+    fi
     if [ "$(id -u)" = 0 ]; then bin_dir=/usr/local/bin; else bin_dir=$HOME/.local/bin; fi
-    case ":$PATH:" in
-        *":$bin_dir:"*) ;;
-        *) fail '命令目录不在 PATH 中，请继续用 sh ~/nodehub.sh。' ;;
-    esac
-    [ -d "$bin_dir" ] && [ -w "$bin_dir" ] || fail '快捷命令目录不可写，请继续用 sh ~/nodehub.sh。'
+    case ":$PATH:" in *":$bin_dir:"*) ;; *) return 1 ;; esac
+    mkdir -p "$bin_dir" && [ -w "$bin_dir" ] || return 1
+    command_text=$(printf '%s\n' '#!/bin/sh' '# nodehub-managed-launcher-v1' "exec sh $(shell_quote "$manager") $(shell_quote "$PWD") \"\$@\"")
     for name in nh nhub; do
         target=$bin_dir/$name
+        if [ -f "$target" ] && [ ! -L "$target" ] && [ "$(cat "$target")" = "$command_text" ]; then
+            printf '管理命令  %s（网址、诊断、升级、换端口）\n' "$name"
+            return 0
+        fi
         if [ -e "$target" ] || [ -L "$target" ] || command -v "$name" >/dev/null 2>&1; then continue; fi
-        temp=$(mktemp "$bin_dir/.nodehub-launch.XXXXXX") || fail '无法创建快捷命令。'
-        trap 'rm -f "$temp"' EXIT
-        printf '%s\n' '#!/bin/sh' 'exec sh "$HOME/nodehub.sh" "$@"' > "$temp"
-        chmod 700 "$temp"
-        ln -T "$temp" "$target" || fail '快捷命令已被占用，未覆盖。'
-        printf '下次在服务器输入 %s 即可打开菜单。请保留 ~/nodehub.sh。\n' "$name"
-        return
+        temp=$(mktemp "$bin_dir/.nodehub-launch.XXXXXXXX") || return 1
+        printf '%s\n' "$command_text" > "$temp"
+        chmod 755 "$temp"
+        if ln "$temp" "$target"; then
+            rm -f "$temp"
+            printf '管理命令  %s（网址、诊断、升级、换端口）\n' "$name"
+            return 0
+        fi
+        rm -f "$temp"
     done
-    fail 'nh 和 nhub 都已被占用，未覆盖。请继续用 sh ~/nodehub.sh。'
+    return 1
 }
+latest_update() {
+    [ "$offline" = false ] || fail '离线升级请运行新版离线包并选 u。'
+    [ "$existing" = true ] || fail '首次安装请先选择访问方式。'
+    update_dir=$(mktemp -d)
+    trap 'rm -rf "$update_dir"' EXIT
+    printf '%s\n' '正在检查 GitHub 最新正式版，原服务继续运行。'
+    latest_url=$(curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time 45 --output /dev/null --write-out '%{url_effective}' \
+        https://github.com/mini3535/nodehub/releases/latest) || fail '无法检查最新版本。原服务未变更。'
+    tag=${latest_url##*/}
+    printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail '无法识别正式版本。原服务未变更。'
+    release_url="https://github.com/mini3535/nodehub/releases/download/$tag"
+    for update_file in install-online.sh SHA256SUMS; do
+        curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 10 --max-time 60 --retry 2 --output "$update_dir/$update_file" "$release_url/$update_file" || fail '升级文件下载失败。原服务未变更。'
+    done
+    (cd "$update_dir" && awk '$2=="install-online.sh" {print; n++} END {if(n!=1) exit 1}' SHA256SUMS > installer.sha &&
+        sha256sum -c installer.sha >/dev/null) || fail '升级脚本校验失败。原服务未变更。'
+    [ "$(sed -n 's/^version=//p' "$update_dir/install-online.sh")" = "${tag#v}" ] || fail '升级版本不匹配。原服务未变更。'
+    sh -n "$update_dir/install-online.sh" || fail '升级脚本不完整。原服务未变更。'
+    printf '最新正式版  %s。沿用原入口和数据卷。\n' "$tag"
+    sh "$update_dir/install-online.sh" "$PWD" --upgrade
+}
+
 manage() {
     [ -n "$containers" ] || fail '未找到已安装的 NodeHub 容器。'
     case "$action" in
-        n) shortcut; exit 0 ;;
+        n) shortcut || fail '快捷命令已占用或目录不在 PATH，请使用原管理脚本。'; exit 0 ;;
         l) nodehub_docker logs --tail 50 "$containers"; exit 0 ;;
         k)
             [ -t 0 ] && [ -t 1 ] || fail '仅可在交互终端查看，请勿分享密钥。'
@@ -610,32 +735,56 @@ manage() {
     https_port=$previous_https
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    probe "http://127.0.0.1:$port" || fail "本机端口检查失败。$probe_error。"
+    if ! probe "http://127.0.0.1:$port"; then
+        printf '本机端口检查失败。%s。\n' "$probe_error" >&2
+        printf '%s\n' '请检查 Docker 日志、容器健康状态和端口映射。公网 DNS 或反代尚未检查。' >&2
+        exit 1
+    fi
     printf 'NodeHub v%s 正在运行。\n' "$version"
+    if [ "$action" = d ]; then
+        printf '%s\n' '本机健康检查与登录页已通过。继续检查保存的浏览器入口。'
+        case "$previous_mode" in
+            domain) printf '%s\n' '若现有反代在容器内，请将其加入 nodehub_default 网络，上游填写 http://nodehub:8787。'
+                printf '%s\n' '可由服务器面板添加网络，或执行 docker network connect nodehub_default <反代容器名>。' ;;
+            ip|direct) printf '请在云安全组和服务器防火墙核对 TCP %s，HTTP 仅供可信网络。\n' "$port" ;;
+        esac
+    fi
     report_entry "$previous_mode"
     exit 0
 }
 load_entry
+if [ -n "$containers" ]; then shortcut >/dev/null || :; fi
 if [ "$existing" = true ]; then
-    if [ "$upgrade" = false ] && [ -n "$mode" ]; then
-        fail '发现已有 NodeHub。请加 --upgrade 原地升级，可同时指定入口和端口。'
+    if [ "$upgrade" = false ] && [ "$reconfigure" = false ] && [ -n "$mode" ]; then
+        fail '发现已有 NodeHub。修改入口请加 --reconfigure，升级包请加 --upgrade。'
     fi
+elif [ "$reconfigure" = true ] || [ "$update" = true ]; then
+    fail '没有发现已有 NodeHub。请先完成安装。'
 elif [ "$upgrade" = true ]; then
     fail '没有发现已有 NodeHub，请核对项目名称。首次部署请去掉 --upgrade。'
 fi
 if [ -n "$action" ]; then manage; fi
 read_ports
-if [ -z "$mode" ] && [ "$upgrade" = false ] && [ -t 0 ]; then
+if [ -z "$mode" ] && [ "$upgrade" = false ] && [ "$update" = false ] && [ "$reconfigure" = false ] && [ -t 0 ]; then
     access_menu
     if [ -n "$action" ]; then manage; fi
 elif [ -z "$mode" ] && [ "$upgrade" = true ]; then
     [ "$found" = true ] || [ -n "$containers" ] || fail '已有资源但缺少原配置，请指定 --upgrade 和访问方式。'
     mode=keep
 fi
+if [ "$update" = true ]; then latest_update; exit $?; fi
+if [ "$reconfigure" = true ]; then
+    [ -n "$containers" ] || fail '修改入口需要已有容器。请先恢复原服务。'
+    installed_version=$(nodehub_docker exec "$containers" /nodehub -version | awk 'NR==1 && $1=="NodeHub" {print $2}')
+    [ -n "$installed_version" ] || fail '无法读取已安装版本。请先启动服务。'
+    expected_version=$installed_version
+    if [ -z "$mode" ]; then mode=keep; fi
+fi
 [ -n "$mode" ] || fail '请在交互终端打开菜单。非交互安装请指定访问方式，升级请传入 --upgrade。'
 if [ "$existing" = true ]; then
     if [ -n "$named" ]; then
-        printf '%s\n' '发现已有 NodeHub，将在原项目升级，保留原数据卷。'
+        if [ "$reconfigure" = true ]; then printf '仅修改访问配置，保留应用 v%s 和原数据卷。\n' "$installed_version";
+        else printf '%s\n' '发现已有 NodeHub，将在原项目升级，保留原数据卷。'; fi
     else
         printf '%s\n' '只找到原清单或网络，没有找到原数据卷。继续会新建空数据卷。' >&2
         if [ "$interactive" = true ]; then confirm '请确认原数据位置。'
@@ -659,7 +808,7 @@ if [ "$previous_mode" = funnel ] && { [ "$port" != "$previous_port" ] || { [ "$m
 fi
 
 [ "$mode" = funnel ] || { [ "$funnel_port_set" = false ] && [ "$funnel_confirmed" = false ]; } || fail 'Funnel 选项只能用于 --funnel。'
-[ "$mode" = ip ] || [ "$ip_confirmed" = false ] || fail '--confirm-ip 只能用于 --ip。'
+{ [ "$mode" = ip ] || [ "$mode" = direct ]; } || [ "$ip_confirmed" = false ] || fail '--confirm-ip 只能用于 --ip 或 --direct。'
 bind=127.0.0.1
 secure=false
 origin="http://127.0.0.1:$port"
@@ -669,14 +818,15 @@ case "$mode" in
         secure=$previous_secure
         https_port=$previous_https
         previous_origin ;;
-    ip)
-        valid_ipv4 "$host" || fail '请输入服务器可访问的 IPv4 地址。'
+    ip|direct)
+        if [ "$mode" = ip ]; then valid_ipv4 "$host" || fail '请输入服务器可访问的 IPv4 地址。'
+        else valid_ipv4 "$host" || valid_domain "$host" || fail '请输入服务器可访问的 IPv4 或域名。'; fi
         printf '%s\n' "明文 HTTP 会监听所有 IPv4 网卡。请先在云防火墙或可信网络限制端口 $port 的来源。" >&2
         [ "$ip_confirmed" = true ] || confirm '请先限制网络来源，再传入 --confirm-ip。'
         bind=0.0.0.0
         origin="http://$host:$port" ;;
     domain)
-        valid_domain "$host" || fail '请输入裸域名，例如 panel.example.org。'
+        valid_domain "$host" || fail '请输入有效的 HTTPS 域名。'
         secure=true
         https_origin "$https_port" ;;
     funnel)
@@ -724,6 +874,12 @@ if [ "$mode" = funnel ]; then
     fi
 fi
 
+printf '\n浏览器地址  %s/\n' "$origin"
+if [ "$mode" = domain ]; then
+    printf '反代上游  http://127.0.0.1:%s（仅宿主机反代）\n' "$port"
+    printf '%s\n' '容器反代上游  http://nodehub:8787，须加入 nodehub_default 网络。'
+fi
+if [ "$reconfigure" = true ]; then printf '本次操作  修改入口，应用保持 v%s。\n' "$installed_version"; fi
 umask 077
 cleanup() {
     if [ "$rollback" = true ]; then
@@ -751,7 +907,15 @@ trap 'exit 143' TERM
 mkdir .nodehub-install.lock 2>/dev/null || fail '当前目录已有安装进程或锁。请确认安装已停止后再处理锁目录。'
 locked=true
 work=$(mktemp -d ./.nodehub-install.XXXXXXXX)
-if [ "$offline" = true ]; then
+if [ "$reconfigure" = true ]; then
+    cp "$manifest" "$work/compose.yaml"
+    expected=$(sha256sum "$manifest"); expected=${expected%% *}
+else
+    expected_version=$version
+fi
+if [ "$reconfigure" = true ]; then
+    printf '%s\n' '沿用已安装镜像，仅修改访问配置。'
+elif [ "$offline" = true ]; then
     image="nodehub-v$version-linux-${platform#linux/}.docker.tar.gz"
     printf '正在校验离线包并准备 %s 镜像。\n' "$platform"
     [ -f "$bundle/$image" ] && [ -f "$bundle/compose.yaml" ] && [ -f "$bundle/SHA256SUMS" ] || fail '离线包不完整，请重新解压官方 ZIP。'
@@ -776,16 +940,29 @@ printf 'NODEHUB_BIND=%s\nNODEHUB_PORT=%s\nCOOKIE_SECURE=%s\n' "$bind" "$port" "$
 entry=$mode
 if [ "$entry" = keep ]; then entry=$previous_mode; fi
 case "$entry" in
-    ip|local) https_port= ;;
+    ip|direct|local) https_port= ;;
     unknown) host=; https_port= ;;
 esac
 printf 'NODEHUB_ENTRY=%s\nNODEHUB_HOST=%s\nNODEHUB_HTTPS_PORT=%s\n' "$entry" "$host" "$https_port" >> "$work/.env"
+if [ "$reconfigure" = true ] && [ "$bind" = "$previous_bind" ] && [ "$port" = "$previous_port" ] &&
+    [ "$secure" = "$previous_secure" ] && [ "$entry" = "$previous_mode" ] &&
+    [ "$host" = "$previous_host" ] && [ "$https_port" = "$previous_https" ]; then
+    probe "http://127.0.0.1:$port" || fail "本机检查失败。$probe_error。"
+    printf '%s\n' '访问配置没有变化，保持当前容器运行。'
+    report_entry "$entry"
+    exit 0
+fi
 # Validate configuration and stage the image before changing live files.
 (
     cd "$work"
     manifest=compose.yaml
     nodehub_compose config --quiet
-    if [ "$offline" = true ]; then
+    if [ "$reconfigure" = true ]; then
+        running_image=$(nodehub_docker inspect -f '{{.Image}}' "$containers")
+        configured_image=$(nodehub_compose config --images)
+        local_image=$(nodehub_docker image inspect --format '{{.Id}}' "$configured_image")
+        [ -n "$running_image" ] && [ "$running_image" = "$local_image" ] || fail '本地镜像标签已变化。原服务未变更，请先核对镜像。'
+    elif [ "$offline" = true ]; then
         nodehub_docker load -i "$bundle/$image" || fail '本地镜像载入失败。原服务未变更。'
         [ "$(nodehub_docker image inspect --format '{{.Os}}/{{.Architecture}}' "nodehub:$version")" = "$platform" ] || fail '离线镜像与服务器架构不符。'
     else
@@ -816,21 +993,22 @@ published=$(nodehub_compose port nodehub 8787)
 [ "$published" = "$bind:$port" ] || fail "实际端口映射为 $published，与期望的 $bind:$port 不同。没有配置公网入口。"
 probe "http://127.0.0.1:$port" || fail "服务器本机端口 $port 验证失败。$probe_error。"
 rollback=false
+if ! shortcut; then
+    printf '快捷命令未安装。可用 sh %s %s 打开菜单。\n' "$(shell_quote "$PWD/.nodehub-manager.sh")" "$(shell_quote "$PWD")"
+fi
 printf '\nNodeHub 已启动。宿主机端口映射为 %s\n' "$published"
 if [ -n "$backup" ] && { [ "$launcher" = "${HOME:-}/nodehub.sh" ] || [ "$offline" = true ]; }; then
     for old_file in install-online.sh install.sh; do
         retire_installer "$old_file" || printf '未能切换 %s，请使用 %s。\n' "$old_file" "$launcher" >&2
     done
 fi
-if [ -n "$named" ]; then printf '%s\n' '升级完成。已有管理员请直接使用原密码登录。'; fi
-printf '项目目录  %s\n' "$PWD"
-if [ "$launcher" = "${HOME:-}/nodehub.sh" ]; then
-    printf '%s\n' '下次运行 sh ~/nodehub.sh 可查看网址或更改端口。选 n 可添加快捷命令。关闭终端后服务继续运行。'
-elif [ "$offline" = true ]; then
-    printf '请保留离线包目录。下次用 sh "%s" 打开管理菜单。关闭终端后服务继续运行。\n' "$launcher"
-else
-    printf '%s\n' '下次可重新运行此脚本查看网址或更改端口。关闭终端后服务继续运行。'
+if [ -n "$named" ]; then
+    if [ "$reconfigure" = true ]; then printf '%s\n' '访问配置已更新。账号、节点和应用版本保留。'
+    else printf '%s\n' '升级完成。已有管理员请直接使用原密码登录。'; fi
 fi
+printf '项目目录  %s\n' "$PWD"
+printf '%s\n' '关闭终端后服务继续运行。日常请用浏览器收藏的网址打开。'
+
 if [ -n "$named" ] && [ "$mode" != keep ] && { [ "$entry" != "$previous_mode" ] || [ "$previous_port" != "$port" ] || [ "$host" != "$previous_host" ] || [ "$previous_https" != "$https_port" ]; }; then
     printf '%s\n' '若订阅也使用旧入口，请同步更新客户端中的域名或端口，保留原订阅路径。'
 fi
