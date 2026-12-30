@@ -25,15 +25,15 @@
   --shadow-menu: 0 10px 32px #12264b16, 0 2px 8px #12264b0a;
   --focus: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
   --corner: 12px;
-  --side: 202px;
-  --gutter: clamp(20px, 2.7vw, 44px);
-  --head: 68px;
+  --side: 186px;
+  --gutter: clamp(20px, 2.2vw, 36px);
+  --head: 58px;
   --dock: 0px;
   font-family:
     -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
     system-ui, sans-serif;
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 1.6;
   letter-spacing: 0;
   background: var(--bg);
   color: var(--fg);
@@ -170,11 +170,11 @@ h1 {
   letter-spacing: -0.02em;
 }
 h2 {
-  font-size: 16px;
-  letter-spacing: -0.02em;
+  font-size: 15px;
+  letter-spacing: -0.01em;
 }
 h3 {
-  font-size: 15px;
+  font-size: 14px;
 }
 p {
   line-height: 1.7;
@@ -219,9 +219,9 @@ a {
 .flat,
 .icon {
   border-radius: 8px;
-  height: 37px;
-  padding: 0 16px;
-  font-size: 13.5px;
+  height: 35px;
+  padding: 0 14px;
+  font-size: 13px;
   font-weight: 500;
   flex-shrink: 0;
 }
@@ -232,7 +232,7 @@ a {
   box-shadow:
     0 2px 4px #17409b12,
     inset 0 1px 0 #ffffff15;
-  font-weight: 600;
+  font-weight: 550;
 }
 .danger {
   background: #c13046;
@@ -603,9 +603,6 @@ input[type='radio'] {
   }
   h1 {
     font-size: 20px;
-  }
-  h2 {
-    font-size: 16px;
   }
   .primary,
   .secondary {

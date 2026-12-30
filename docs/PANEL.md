@@ -79,11 +79,11 @@ chmod 600 nodehub-probe.yaml
 docker compose -f nodehub-probe.yaml up -d
 ```
 
-离线机器先按[离线部署说明](DEPLOY.md#docker-离线安装包)载入对应架构的镜像，将探针 YAML 的 `image` 改为 `nodehub:0.1.9`。容器显示的是运行环境可见的 CPU、内存、运行时间及容器根文件系统所在磁盘用量。如要查看宿主机根目录分区，请使用主机上的 Linux 程序。
+离线机器先按[离线部署说明](DEPLOY.md#docker-离线安装包)载入对应架构的镜像，将探针 YAML 的 `image` 改为 `nodehub:0.1.10`。容器显示的是运行环境可见的 CPU、内存、运行时间及容器根文件系统所在磁盘用量。如要查看宿主机根目录分区，请使用主机上的 Linux 程序。
 
 ### 用 Linux 程序
 
-下载[对应架构的 Linux 发行包](https://github.com/mini3535/nodehub/releases/tag/v0.1.9)，解压，将「Linux 程序」页下载的 `probe.json` 放在程序旁。以普通用户启动，长时间运行可交给系统服务管理器。
+下载[对应架构的 Linux 发行包](https://github.com/mini3535/nodehub/releases/tag/v0.1.10)，解压，将「Linux 程序」页下载的 `probe.json` 放在程序旁。以普通用户启动，长时间运行可交给系统服务管理器。
 
 ```sh
 chmod 600 probe.json
@@ -100,4 +100,4 @@ chmod 600 probe.json
 
 先[备份数据库和主密钥](BACKUP.md)，再在 Linux 服务器上下载新版安装菜单，选择 `0` [保留原入口升级](DEPLOY.md#升级现有部署)。继续打开原域名或 IP 和端口，用 `admin` 与原密码登录。旧设备链接沿用原授权。离线恢复备份的默认行为不同，会撤销设备链接、停用订阅用户并清除探针授权和采样。
 
-截图使用虚构节点和测试数据。测试覆盖浏览器操作、Mihomo 与 Clash Verge Rev 内核加载、sing-box 配置检查和 Linux 探针上报。没有使用真实代理线路或实体 OpenClash 路由器测试。可查看[验证记录](https://github.com/mini3535/nodehub/blob/v0.1.9/docs/VALIDATION.md)。
+截图使用虚构节点和测试数据。测试覆盖浏览器操作、Mihomo 与 Clash Verge Rev 内核加载、sing-box 配置检查和 Linux 探针上报。没有使用真实代理线路或实体 OpenClash 路由器测试。可查看[验证记录](https://github.com/mini3535/nodehub/blob/v0.1.10/docs/VALIDATION.md)。

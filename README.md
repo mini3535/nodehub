@@ -2,9 +2,9 @@
 
 把自建节点转换为 Clash Verge Rev、OpenClash 等客户端可用的配置，或为每台设备生成能单独撤销的订阅链接。自托管版还能监控 Linux 主机、编排多跳链路，给家人或团队成员分配各自的订阅。
 
-**v0.1.9** · 中文界面 · 单管理员与独立订阅用户 · Go 单进程 · SQLite · Apache-2.0
+**v0.1.10** · 中文界面 · 单管理员与独立订阅用户 · Go 单进程 · SQLite · Apache-2.0
 
-[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.9/nodehub-v0.1.9-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
+[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.10/nodehub-v0.1.10-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
 
 | 想要做什么 | 选择 |
 | --- | --- |
@@ -87,7 +87,7 @@ curl -fsSL --retry 3 https://github.com/mini3535/nodehub/releases/latest/downloa
 
 ## 当前范围
 
-| 功能 | v0.1.9 |
+| 功能 | v0.1.10 |
 | --- | --- |
 | 转换 | Mihomo 完整配置、仅节点 Provider、sing-box JSON、逐行分享链接和通用 Base64 |
 | 节点库 | VLESS、VMess、Trojan、AnyTLS、Shadowsocks、SOCKS5、Hysteria2、TUIC 的常用参数。支持卡片、列表、拖动排序、标签、分组、批量管理和本地字段检查 |

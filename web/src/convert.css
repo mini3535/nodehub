@@ -97,9 +97,9 @@
   flex-wrap: wrap;
 }
 .convert-heading h2 {
-  font-size: 16px;
+  font-size: 14px;
   letter-spacing: 0;
-  font-weight: 620;
+  font-weight: 600;
 }
 .local-input {
   font-size: 13px;
@@ -720,9 +720,6 @@
   }
   .copy-action .copy-suffix {
     display: none;
-  }
-  .convert-heading h2 {
-    font-size: 15px;
   }
   .convert-actions .export-primary {
     max-width: 52%;

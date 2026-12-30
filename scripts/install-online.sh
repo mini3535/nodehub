@@ -2,12 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.9
+version=0.1.10
 # The ZIP build changes only the image source. Both editions use this menu.
 offline=false
 bundle=
-compose_sha256=c29013e59ff9397fdad7eeba9cb55ecd0ec40502f5b61db9982faca0b02824ae
-offline_sha256=c3f3a82f01a7bf293c10736f0103b5b059c9b879c07003bf2c64b6c02cf31c03
+compose_sha256=ed3589647921e9867f45527bd52a12baa50d39a6a00dc948a6613d6f878430b8
+offline_sha256=0b0aa8e41a7bee5ea4ec5b331e41db2058f56b793e3bb48eeeb508bfdb1bd334
 project=nodehub
 mode=
 host=
@@ -158,6 +158,8 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        c29013e59ff9397fdad7eeba9cb55ecd0ec40502f5b61db9982faca0b02824ae|\
+        c3f3a82f01a7bf293c10736f0103b5b059c9b879c07003bf2c64b6c02cf31c03|\
         695fc4aba06051fd1cbc42a5f418093cfff40ce748768bc7195ed42acf38a2f0|\
         0ef25b2d704fb37f219c016968bb24e43da31eee913231de3d7de07339595dfd|\
         176c2e281a9db5fbf042921b1f79311030bf4326c9cbd15be01754c8397f599c|\
@@ -539,6 +541,8 @@ retire_installer() {
     [ -f "$old" ] && [ ! -L "$old" ] && [ -f "$launcher" ] || return 0
     digest=$(sha256sum "$old") || return 1
     case "$old:${digest%% *}" in
+        install-online.sh:1e7ef6f7546952f7baf701a585e600c5b0bc5ab9f79196aca5388f9aa6beb689|\
+        install.sh:64071350e661cb176015f3c0519ae0740b8a41057dc4c55f33a58a506f3bf794|\
         install-online.sh:2e301ed6047dc6fe0331637b6cca744beb7e5c91502f1e66ec0a91b5bb072bcc|\
         install-online.sh:4939765f079dd6597984f1d27bf95f8269d56f1875a5f1d474fa0fa7579a9639|\
         install-online.sh:079e893e99cedc4bb464e682ea6e4038ad273cae0ef11b00c1be1e2dd4298359|\

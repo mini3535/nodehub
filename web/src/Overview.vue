@@ -39,37 +39,43 @@ function visitUsers() {
   accessFocus.value = 'users'
   go('devices')
 }
-const activeCount = computed(() => data.value.devices.filter(isValid).length)
-const metrics = computed(() => [
-  {
-    name: '已启用节点',
-    value: data.value.nodes.filter((n) => !n.disabled).length,
-    meta: '共 ' + data.value.nodes.length + ' 个节点',
-    icon: Layers,
-    route: 'nodes' as const,
-  },
-  {
-    name: '已发布订阅',
-    value: data.value.subs.filter((a) => a.current > 0).length,
-    meta: '共 ' + data.value.subs.length + ' 份订阅',
-    icon: Rss,
-    route: 'subscriptions' as const,
-  },
-  {
-    name: '有效授权',
-    value: activeCount.value,
-    meta: '共 ' + data.value.devices.length + ' 条记录',
-    icon: MonitorSmartphone,
-    route: 'devices' as const,
-  },
-  {
-    name: '服务器',
-    value: data.value.servers.length,
-    meta: '已登记的主机',
-    icon: Server,
-    route: 'servers' as const,
-  },
-])
+const metrics = computed(() => {
+  const { nodes, subs, devices, servers } = data.value
+  const disabled = nodes.filter((n) => n.disabled).length
+  const drafts = subs.filter((s) => s.current === 0).length
+  const valid = devices.filter(isValid).length
+  const invalid = devices.length - valid
+  return [
+    {
+      name: '已启用节点',
+      value: nodes.length - disabled,
+      note: disabled ? disabled + ' 个已停用' : '',
+      icon: Layers,
+      route: 'nodes' as const,
+    },
+    {
+      name: '已发布订阅',
+      value: subs.length - drafts,
+      note: drafts ? drafts + ' 份草稿' : '',
+      icon: Rss,
+      route: 'subscriptions' as const,
+    },
+    {
+      name: '有效授权',
+      value: valid,
+      note: invalid ? invalid + ' 条已失效' : '',
+      icon: MonitorSmartphone,
+      route: 'devices' as const,
+    },
+    {
+      name: '服务器',
+      value: servers.length,
+      note: '',
+      icon: Server,
+      route: 'servers' as const,
+    },
+  ]
+})
 const distribution = computed(() => {
   const counts = new Map<Kind, number>()
   for (const n of data.value.nodes) counts.set(n.type, (counts.get(n.type) ?? 0) + 1)
@@ -112,13 +118,18 @@ const latest = computed(() => {
     </button>
   </div>
   <div class="stats-strip" aria-label="资源概览">
-    <button v-for="m in metrics" :key="m.name" @click="go(m.route)" :title="m.meta">
+    <button
+      v-for="m in metrics"
+      :key="m.name"
+      @click="go(m.route)"
+      :aria-label="[m.name + ' ' + m.value, m.note].filter(Boolean).join('，')"
+    >
       <span>
         <component :is="m.icon" />
         {{ m.name }}
       </span>
       <b>{{ m.value }}</b>
-      <small>{{ m.meta }}</small>
+      <small v-if="m.note">{{ m.note }}</small>
     </button>
   </div>
   <div class="dashboard">
@@ -203,9 +214,11 @@ const latest = computed(() => {
             {{
               probeError
                 ? '获取失败'
-                : !result && data.probes.length
-                  ? '加载中'
-                  : online + ' / ' + data.probes.length
+                : !data.probes.length
+                  ? '未配置'
+                  : !result
+                    ? '加载中'
+                    : online + ' / ' + data.probes.length
             }}
           </strong>
           <ChevronRight />
@@ -213,13 +226,23 @@ const latest = computed(() => {
         <button @click="go('chains')">
           <Network />
           可用链路
-          <strong>{{ data.chains.filter((c) => chainReady(c)).length }} / {{ data.chains.length }}</strong>
+          <strong>
+            {{
+              data.chains.length
+                ? data.chains.filter(chainReady).length + ' / ' + data.chains.length
+                : '未配置'
+            }}
+          </strong>
           <ChevronRight />
         </button>
         <button @click="visitUsers">
           <Users />
           有效用户
-          <strong>{{ data.users.filter((u) => enabledUser(u)).length }} / {{ data.users.length }}</strong>
+          <strong>
+            {{
+              data.users.length ? data.users.filter(enabledUser).length + ' / ' + data.users.length : '未添加'
+            }}
+          </strong>
           <ChevronRight />
         </button>
       </section>
