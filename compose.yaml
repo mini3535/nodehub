@@ -1,7 +1,7 @@
 name: nodehub
 services:
   nodehub:
-    image: nodehub:0.1.12
+    image: nodehub:0.1.13
     build: .
     restart: unless-stopped
     ports:
@@ -19,6 +19,8 @@ services:
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
       TLS_CERT_FILE: "${TLS_CERT_FILE:-}"
       TLS_KEY_FILE: "${TLS_KEY_FILE:-}"
+      ACME_METHOD: "${ACME_METHOD:-}"
+      ACME_EMAIL: "${ACME_EMAIL:-}"
       TLS_HOSTNAME: "${TLS_HOSTNAME:-}"
     read_only: true
     tmpfs:

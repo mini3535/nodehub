@@ -10,11 +10,11 @@ trap 'rm -f "$tmp"' EXIT
     cat "$(go env GOROOT)/LICENSE"
     go list -m -f '{{if not .Main}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}' all | while IFS='|' read -r name version dir; do
         if ! grep -Fq "$name $version" go.mod; then continue; fi
-        test -f "$dir/LICENSE" || { echo "Missing license for $name" >&2; exit 1; }
+        test -f "$dir/LICENSE" || test -f "$dir/LICENSE.txt" || { echo "Missing license for $name" >&2; exit 1; }
         for info in "$dir"/LICENSE* "$dir"/SQLITE-LICENSE "$dir"/NOTICE; do
             if test -f "$info"; then
                 printf '\n\n--- %s %s (%s) ---\n\n' "$name" "$version" "$(basename "$info")"
-                cat "$info"
+                python3 -c 'import re,sys; sys.stdout.buffer.write(re.sub(rb"[ \t]+(?=\r?$)", b"", sys.stdin.buffer.read(), flags=re.M))' < "$info"
             fi
         done
     done

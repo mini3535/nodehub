@@ -2,12 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.12
+version=0.1.13
 # The ZIP build changes only the image source. Both editions use this menu.
 offline=false
 bundle=
-compose_sha256=58c5371dba9fd428bb3a59032e9b73ad4a484c955e27036517a7d1d24019399a
-offline_sha256=e190b5e724636c2f26dfb2c2167c701087e27be838751105df2f14dab3f0806a
+compose_sha256=8a507b87e63c83cf9ac061bb96c94104e89c703f9d285a8e2050edfab5865987
+offline_sha256=49d11d2131670f3a6a8ee413c6ec9507cfc274b0744f686f98b373a8c803600f
 project=nodehub
 mode=
 host=
@@ -32,6 +32,17 @@ tls_cert_source=
 tls_key_source=
 tls_dir=
 new_tls_dir=
+acme=
+email=
+dns_file=
+prompt_dns=false
+accept_terms=false
+bind_choice=
+restore_entry=false
+cert_action=status
+challenge_port=
+port_only=false
+settings_file=.env
 probe_resolve=
 installed_version=
 expected_version=
@@ -54,7 +65,15 @@ NodeHub 服务器管理菜单。请在 Linux 服务器上运行。
   --diagnose             检查服务与入口，提供故障提示
   --direct 地址          通过域名或 IPv4 和自选端口直接访问 HTTP
   --domain 网址          对接已有 HTTPS 反代，可粘贴完整网址
-  --tls 网址             独立 HTTPS，使用自备有效证书和空闲端口
+  --tls 网址             独立 HTTPS，可使用已有证书或自动申请
+  --acme 方法            http、tls、cloudflare、alidns、tencentcloud 或 huaweicloud
+  --email 邮箱           ACME 账户邮箱
+  --accept-terms         同意 Let's Encrypt 订户协议，允许申请和自动续期
+  --dns-file 文件        DNS 凭据文件，只在 DNS 验证时使用
+  --cert 操作            status、check、force、pause、resume、webhook 或 logs
+  --proxy                输出当前入口的 Nginx、Caddy 和宝塔配置
+  --restore-entry        恢复上次入口，保留当前镜像和数据
+  --bind IPv4            HTTP 直连仅发布在指定网卡
   --tls-cert 文件        PEM 完整证书链文件，不上传到第三方
   --tls-key 文件         对应的无密码 PEM 私钥文件
   --https-port 端口      已有反代的浏览器 HTTPS 端口，默认 443
@@ -124,6 +143,19 @@ while [ "$#" -gt 0 ]; do
                 tls_key_source=$2
             fi
             shift ;;
+        --acme|--email|--dns-file|--bind|--cert)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || fail "$1 缺少参数。"
+            case "$1" in
+                --acme) [ -z "$acme" ] || fail '重复的验证方式。'; acme=$2 ;;
+                --email) [ -z "$email" ] || fail '重复的邮箱。'; email=$2 ;;
+                --dns-file) [ -z "$dns_file" ] || fail '重复的 DNS 文件。'; dns_file=$2 ;;
+                --bind) bind_choice=$2 ;;
+                --cert) action=e; cert_action=$2 ;;
+            esac
+            shift ;;
+        --accept-terms) accept_terms=true ;;
+        --proxy) action=p ;;
+        --restore-entry) restore_entry=true; reconfigure=true ;;
         --local|--funnel) choose_mode "${1#--}" ;;
         --port)
             [ "$#" -ge 2 ] && [ "$port_set" = false ] || fail '--port 需要且只接受一个端口。'
@@ -166,7 +198,7 @@ normalize_domain() {
         [ "$https_set" = false ] || [ "$https_port" = "$address_port" ] || return 1
         ;;
     esac
-    valid_domain "$value" || return 1
+    valid_domain "$value" || { [ "$mode" = tls ] && valid_ipv4 "$value"; } || return 1
     if [ -n "$address_port" ]; then https_port=$address_port; https_set=true; fi
     host=$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')
 }
@@ -193,6 +225,48 @@ normalize_direct() {
 [ "$update" = false ] || { [ "$upgrade" = false ] && [ -z "$mode" ] && [ "$port_set" = false ] &&
     [ "$https_set" = false ] && [ "$funnel_port_set" = false ] && [ "$ip_confirmed" = false ] && [ "$funnel_confirmed" = false ] && [ -z "$tls_cert_source$tls_key_source" ]; } || fail '--update 不接受入口或版本参数。'
 
+valid_email() {
+    case "$1" in ''|*[!a-zA-Z0-9@._+-]*|*@*@*|@*|.*|*..*|*.@*|*@) return 1 ;; esac
+    case "$1" in *@*) valid_domain "${1#*@}" ;; *) return 1 ;; esac
+}
+resolve_dns() {
+    [ -r "$dns_file" ] && [ -f "$dns_file" ] && [ "$(wc -c < "$dns_file")" -le 4096 ] || fail '请指定可读的 DNS 凭据文件，最多 4 KiB。'
+    dns_file=$(readlink -f "$dns_file") || fail '无法定位 DNS 凭据文件。'
+    LC_ALL=C ls -ldn "$dns_file" | awk 'NR==1 && substr($1,5,6)=="------" {ok=1} END {exit !ok}' ||
+        fail 'DNS 凭据应仅允许所有者读取，请先设置文件权限 chmod 600。'
+}
+# Keep secrets out of command arguments, exported variables and terminal history.
+# The subshell owns its TTY cleanup, leaving the installation rollback trap intact.
+write_dns_credentials() (
+    set +x
+    unset secret_value
+    tty_state=$(stty -g) || fail '请在交互终端输入 DNS 凭据。'
+    trap 'stty "$tty_state"; printf "\n" >&2' EXIT
+    trap 'exit 1' INT TERM HUP
+    stty -echo || exit 1
+    if [ "$acme" = cloudflare ]; then fields=API_TOKEN; else fields='ACCESS_KEY_ID ACCESS_KEY_SECRET'; fi
+    for field in $fields; do
+        printf '输入 %s 的值（不回显，留空取消）。 ' "$field" >&2
+        IFS= read -r secret_value && [ -n "$secret_value" ] || fail '已取消。'
+        printf '\n' >&2
+        printf '%s=%s\n' "$field" "$secret_value"
+    done
+)
+if [ -n "$acme$email$dns_file" ] || [ "$accept_terms" = true ]; then
+    [ "$mode" = tls ] && [ -n "$acme" ] && [ -z "$tls_cert_source$tls_key_source" ] || fail '自动申请仅用于 --tls，不能混用自备证书。'
+    [ "$accept_terms" = true ] && valid_email "$email" || fail '自动申请需要 --email 和 --accept-terms。请先阅读 https://letsencrypt.org/repository/'
+    case "$acme" in
+        http|tls) [ -z "$dns_file" ] || fail '仅 DNS 验证使用凭据文件。' ;;
+        cloudflare|alidns|tencentcloud|huaweicloud) resolve_dns ;;
+        *) fail '未知 ACME 验证方式。' ;;
+    esac
+fi
+if [ -n "$bind_choice" ]; then
+    { [ "$mode" = direct ] || [ "$mode" = ip ]; } && { [ "$bind_choice" = 0.0.0.0 ] || valid_ipv4 "$bind_choice"; } || fail '请用 --direct 或 --ip 配合有效的网卡 IPv4。'
+fi
+if [ "$restore_entry" = true ]; then
+    [ -z "$mode$tls_cert_source$tls_key_source$action" ] && [ "$port_set$https_set$funnel_port_set" = falsefalsefalse ] || fail '恢复入口不接受其他配置。'
+fi
 # Resolve CLI paths before changing to the installed project directory.
 resolve_certificate_sources() {
     [ -n "$tls_cert_source$tls_key_source" ] || return 0
@@ -228,7 +302,7 @@ case "$engine_major" in ''|*[!0-9]*) fail '无法识别 Docker Engine 版本。'
 [ "$engine_major" -ge 28 ] || fail '请使用 Docker Engine 28 或更高版本。'
 nodehub_docker compose version >/dev/null || fail '请安装 Docker Compose 插件。'
 [ -z "${COMPOSE_PROJECT_NAME:-}${COMPOSE_FILE:-}" ] || fail '请先取消自定义 COMPOSE_PROJECT_NAME 和 COMPOSE_FILE。'
-if [ -n "${NODEHUB_BIND+x}${NODEHUB_PORT+x}${COOKIE_SECURE+x}${PUBLIC_BASE_URL+x}${COMPOSE_ENV_FILES+x}${COMPOSE_DISABLE_ENV_FILE+x}${NODEHUB_TLS_DIR+x}${TLS_CERT_FILE+x}${TLS_KEY_FILE+x}${TLS_HOSTNAME+x}" ]; then
+if [ -n "${NODEHUB_BIND+x}${NODEHUB_PORT+x}${COOKIE_SECURE+x}${PUBLIC_BASE_URL+x}${COMPOSE_ENV_FILES+x}${COMPOSE_DISABLE_ENV_FILE+x}${NODEHUB_TLS_DIR+x}${TLS_CERT_FILE+x}${TLS_KEY_FILE+x}${TLS_HOSTNAME+x}${ACME_METHOD+x}${ACME_EMAIL+x}" ]; then
     fail '请先取消已导出的 NodeHub 访问变量和自定义 Compose 环境文件，避免覆盖 .env。'
 fi
 nodehub_compose() { nodehub_docker compose --env-file .env --project-name "$project" --file "$manifest" "$@"; }
@@ -238,6 +312,12 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        e190b5e724636c2f26dfb2c2167c701087e27be838751105df2f14dab3f0806a|\
+        be4453c81c10fbf4a7e9d695270000cffbed9d98bf14657783545c2115925425|\
+        fcd3a75d26d935df46212c296af878657e906811f4c1fb487f215cceab5a92d3|\
+        58c5371dba9fd428bb3a59032e9b73ad4a484c955e27036517a7d1d24019399a|\
+        0ab100a6d16a4e4a197a28e2f3d2245bc7fed1991b28e9192e109a89f2d5a9eb|\
+        d3d140a9c199706fbf4d210fe2e92d9d7dd9b24edc1d9cece28154489a2ccef2|\
         717196d165dcbbb425e6c8c7f47a2c8f004b7e606c2186baf0ab7d15b62fa08e|\
         ca8bee590978190ed4427a21f6ea59578fa09df3cda6e236d08ea18e7c1c1b87|\
         ed3589647921e9867f45527bd52a12baa50d39a6a00dc948a6613d6f878430b8|\
@@ -348,7 +428,7 @@ check_files() {
     if [ -e .env ] || [ -L .env ]; then
         [ "$existing" = true ] && [ -f .env ] && [ ! -L .env ] && LC_ALL=C awk '
             /^[[:space:]]*(#|$)/ {next}
-            /^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|PUBLIC_BASE_URL|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT|NODEHUB_TLS_DIR|TLS_CERT_FILE|TLS_KEY_FILE|TLS_HOSTNAME)=[^[:space:]$]*$/ {
+            /^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|PUBLIC_BASE_URL|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT|NODEHUB_TLS_DIR|TLS_CERT_FILE|TLS_KEY_FILE|TLS_HOSTNAME|ACME_METHOD|ACME_EMAIL)=[^[:space:]$]*$/ {
                 split($0,a,"="); if (++seen[a[1]]==1) next
             }
             {exit 1}' .env || fail '已有 .env 含非标准设置或归属不明，请手动合并。'
@@ -382,7 +462,7 @@ read_ports() {
 }
 port_taken() {
     # Ignore our own mapping when preserving it or changing the bind address.
-    if [ "$was_running" != true ] || [ "$1" != "$current_port" ]; then
+    if [ "$was_running" != true ] || { [ "$1" != "$current_port" ] && [ "$1" != "${own_challenge:-}" ]; }; then
         if printf '%s\n' "$host_ports" | grep -Fxq "$1"; then return 0; fi
     fi
     printf '%s\n' "$published_ports" | LC_ALL=C awk -v p="$1" -v own="$containers" '
@@ -402,25 +482,33 @@ check_port() {
         printf '%s\n' '同机反代的 HTTPS 端口和 NodeHub 本机端口必须不同。' >&2
         return 1
     fi
+    if [ "$port" = 80 ] && [ "$acme" = http ]; then
+        printf '%s\n' 'HTTP 验证需要独占 80，请为面板选择其他端口。' >&2
+        return 1
+    fi
     if port_taken "$port"; then
         printf '端口 %s 已被占用。保留原服务，请换一个端口。\n' "$port" >&2
         return 1
     fi
 }
 choose_port() {
-    if [ "$port_set" = true ] || [ "$interactive" = false ] || [ "$mode" = keep ]; then
+    if [ "$interactive" = true ] && [ "$port_set" = true ] && [ "$restore_entry" = false ] && ! check_port; then port_set=false; fi
+    if [ "$port_set" = true ] || [ "$interactive" = false ] || { [ "$mode" = keep ] && [ "$port_only" = false ]; }; then
         check_port || fail '可用 --port 指定其他端口，或重新打开菜单。'
         return
     fi
     suggested=$port
-    if ! valid_port "$suggested" || port_taken "$suggested" || { [ "$mode" = domain ] && [ "$suggested" = "$https_port" ]; }; then
-        suggested=8787
+    if ! valid_port "$suggested" || port_taken "$suggested" || { [ "$acme" = http ] && [ "$suggested" = 80 ]; } || { [ "$mode" = domain ] && [ "$suggested" = "$https_port" ]; }; then
+        suggested=8787; if [ "$mode" = tls ]; then suggested=18443; fi
+        end_port=$((suggested+100))
         while port_taken "$suggested" || { [ "$mode" = domain ] && [ "$suggested" = "$https_port" ]; }; do
             suggested=$((suggested+1))
-            if [ "$suggested" -gt 8887 ]; then suggested=; break; fi
+            if [ "$suggested" -gt "$end_port" ]; then suggested=; break; fi
         done
     fi
-    case "$mode" in
+    port_mode=$mode
+    if [ "$mode" = keep ]; then port_mode=$previous_mode; fi
+    case "$port_mode" in
         tls) label='独立 HTTPS 的浏览器端口（例如 18443）' ;;
         ip|direct) label='浏览器直连端口（例如 8969）' ;;
         domain) label='NodeHub 本机端口，供反代连接' ;;
@@ -439,15 +527,17 @@ https_origin() {
 # Metadata identifies the browser entry, not the subscription base URL. Older
 # installations have no metadata. Never infer a remote host from a bind IP.
 setting() {
-    if [ -f .env ]; then sed -n "s/^$1=//p" .env; fi
+    if [ -f "$settings_file" ]; then sed -n "s/^$1=//p" "$settings_file"; fi
 }
 load_entry() {
+    previous_acme=$(setting ACME_METHOD)
+    previous_email=$(setting ACME_EMAIL)
     previous_mode=$(setting NODEHUB_ENTRY)
     previous_host=$(setting NODEHUB_HOST)
     previous_https=$(setting NODEHUB_HTTPS_PORT)
     previous_tls_dir=$(setting NODEHUB_TLS_DIR)
     case "$previous_tls_dir" in ''|./tls|.nodehub-tls.[a-zA-Z0-9]*|./.nodehub-tls.[a-zA-Z0-9]*) ;; *) fail '请核对证书目录设置。' ;; esac
-    case "$previous_tls_dir" in *[!a-zA-Z0-9./-]*|*..*) fail '证书目录必须是项目内的受管目录。' ;; esac
+    case "$previous_tls_dir" in *[!a-zA-Z0-9./-]*|*..*|*.nodehub-tls.*/*) fail '证书目录必须是项目内的受管目录。' ;; esac
     previous_port=$(setting NODEHUB_PORT)
     previous_port=${previous_port:-8787}
     previous_bind=$(setting NODEHUB_BIND)
@@ -455,7 +545,7 @@ load_entry() {
     previous_secure=$(setting COOKIE_SECURE)
     previous_secure=${previous_secure:-false}
     current_port=
-    if [ -n "$containers" ]; then
+    if [ "$settings_file" = .env ] && [ -n "$containers" ]; then
         mapping=$(nodehub_docker inspect -f '{{range index .HostConfig.PortBindings "8787/tcp"}}{{.HostIp}}:{{.HostPort}}{{end}}' "$containers")
         live_secure=$(nodehub_docker inspect -f '{{range .Config.Env}}{{if eq (index (split . "=") 0) "COOKIE_SECURE"}}{{.}}{{end}}{{end}}' "$containers")
         current_port=${mapping##*:}
@@ -464,7 +554,7 @@ load_entry() {
         previous_secure=${live_secure#COOKIE_SECURE=}
     fi
     valid_port "$previous_port" || fail '无法识别原服务的端口，请核对项目配置。'
-    case "$previous_bind" in 127.0.0.1|0.0.0.0) ;; *) fail '请核对原项目的监听地址。' ;; esac
+    case "$previous_bind" in 127.0.0.1|0.0.0.0) ;; *) valid_ipv4 "$previous_bind" || fail '请核对原项目的监听地址。' ;; esac
     case "$previous_secure" in true|false) ;; *) fail '请核对 COOKIE_SECURE。' ;; esac
     case "$previous_mode:$previous_bind:$previous_secure" in
         domain:127.0.0.1:true|funnel:127.0.0.1:true)
@@ -473,14 +563,23 @@ load_entry() {
                 case "$previous_host:$previous_https" in *.*.ts.net:443|*.*.ts.net:8443|*.*.ts.net:10000) ;; *) fail '请核对原 Funnel 入口。' ;; esac
             fi ;;
         tls:0.0.0.0:true)
-            valid_domain "$previous_host" && valid_port "$previous_https" && [ "$previous_https" = "$previous_port" ] &&
-                [ -n "$previous_tls_dir" ] && [ "$(setting TLS_CERT_FILE)" = /tls/cert.pem ] &&
-                [ "$(setting TLS_KEY_FILE)" = /tls/key.pem ] && [ "$(setting TLS_HOSTNAME)" = "$previous_host" ] || fail '请核对保存的独立 HTTPS 配置。' ;;
-        ip:0.0.0.0:false) valid_ipv4 "$previous_host" || fail '请核对保存的 IP 地址。' ;;
-        direct:0.0.0.0:false) valid_ipv4 "$previous_host" || valid_domain "$previous_host" || fail '请核对保存的直连地址。' ;;
+            valid_port "$previous_https" && [ "$previous_https" = "$previous_port" ] && [ "$(setting TLS_HOSTNAME)" = "$previous_host" ] || fail '请核对独立 HTTPS 入口。'
+            if [ -n "$previous_acme" ]; then
+                valid_domain "$previous_host" && valid_email "$previous_email" && [ -z "$(setting TLS_CERT_FILE)$(setting TLS_KEY_FILE)" ] || fail '请核对自动证书配置。'
+                case "$previous_acme" in
+                    http|tls) : ;;
+                    cloudflare|alidns|tencentcloud|huaweicloud) [ -n "$previous_tls_dir" ] || fail '缺少 DNS 凭据目录。' ;;
+                    *) fail '未知验证方式。' ;;
+                esac
+            else
+                { valid_domain "$previous_host" || valid_ipv4 "$previous_host"; } && [ -n "$previous_tls_dir" ] && [ "$(setting TLS_CERT_FILE)" = /tls/cert.pem ] && [ "$(setting TLS_KEY_FILE)" = /tls/key.pem ] || fail '请核对保存的独立 HTTPS 配置。'
+            fi ;;
+        ip:*:false) valid_ipv4 "$previous_host" || fail '请核对保存的 IP 地址。' ;;
+        direct:*:false) valid_ipv4 "$previous_host" || valid_domain "$previous_host" || fail '请核对保存的直连地址。' ;;
         *:127.0.0.1:false) previous_mode=local; previous_host=; previous_https= ;;
         *) previous_mode=unknown; previous_host=; previous_https= ;;
     esac
+    if [ -n "$previous_acme$previous_email" ] && [ "$previous_mode" != tls ]; then fail '自动证书仅用于独立 HTTPS。'; fi
     if [ "$port_set" = false ]; then port=$previous_port; fi
 }
 previous_origin() {
@@ -493,6 +592,19 @@ previous_origin() {
     esac
 }
 show_existing() {
+    case "$previous_mode" in
+        tls) entry_label='独立 HTTPS' ;;
+        domain) entry_label='已有 HTTPS 反代' ;;
+        funnel) entry_label='Tailscale Funnel' ;;
+        local) entry_label='仅本机 HTTP' ;;
+        direct|ip) entry_label='HTTP 直连' ;;
+        *) entry_label='待设置' ;;
+    esac
+    container_state='尚无容器'
+    if [ -n "$containers" ]; then
+        if [ "$was_running" = true ]; then container_state=运行中; else container_state=已停止; fi
+    fi
+    printf '访问方式  %s · 容器%s\n' "$entry_label" "$container_state"
     printf '当前映射  %s:%s → 容器 8787\n' "$previous_bind" "$previous_port"
     case "$previous_mode" in
         unknown) printf '%s\n' '尚未保存管理网址，选 c 设置浏览器入口。' ;;
@@ -500,6 +612,194 @@ show_existing() {
             (port=$previous_port; previous_origin; printf '上次配置  %s/\n' "$origin") ;;
     esac
 }
+# Recommendations never modify the proxy or take ownership of another port.
+recommend_access() {
+    printf '\n%s\n' '检查服务器入口' >&2
+    proxies=
+    for tool in nginx caddy 1pctl; do
+        if command -v "$tool" >/dev/null 2>&1; then proxies="$proxies $tool"; fi
+    done
+    if [ -d /www/server/panel ]; then proxies="$proxies 宝塔"; fi
+    proxy_images=$(nodehub_docker ps --no-trunc --format '{{.Image}}' | awk -F/ '{split($NF,a,":"); if (a[1]~/^(nginx|caddy|openresty|nginx-proxy-manager|traefik)$/) print a[1]}' | sort -u | tr '\n' ' ')
+    if [ -n "$proxy_images" ]; then proxies="$proxies $proxy_images"; fi
+    for common_port in 80 443 8787 18443; do
+        if port_taken "$common_port"; then printf '  端口 %s 已被占用，保留原服务。\n' "$common_port" >&2
+        elif [ "$was_running" = true ] && { [ "$common_port" = "$current_port" ] || [ "$common_port" = "$own_challenge" ]; }; then
+            printf '  端口 %s 由当前 NodeHub 使用。\n' "$common_port" >&2
+        else printf '  端口 %s 未发现占用。\n' "$common_port" >&2; fi
+    done
+    recommended=3
+    if [ -n "$proxies" ]; then
+        recommended=2
+        printf '检测到 %s，可复用 HTTPS 站点，推荐选 2。\n' "$proxies" >&2
+    elif port_taken 80 && port_taken 443; then
+        printf '%s\n' '推荐选 3，用 DNS 验证或自备证书，浏览器可用 18443 等空闲端口。' >&2
+    else
+        printf '%s\n' '有公网域名推荐选 3 自动申请证书。仅供本机测试可选 1。' >&2
+    fi
+}
+find_certificate() {
+    suggested_cert=; suggested_key=
+    for cert_path in "/etc/letsencrypt/live/$host" "/www/server/panel/vhost/cert/$host" "$PWD/tls"; do
+        for names in fullchain.pem:privkey.pem cert.pem:key.pem; do
+            if [ -f "$cert_path/${names%:*}" ] && [ -f "$cert_path/${names#*:}" ]; then
+                suggested_cert=$cert_path/${names%:*}; suggested_key=$cert_path/${names#*:}
+                return
+            fi
+        done
+    done
+}
+choose_certificate() {
+    default_cert=1
+    if valid_ipv4 "$host"; then default_cert=2; fi
+    if [ "$previous_mode" = tls ] && [ "$previous_host" = "$host" ] && [ -z "$previous_acme" ]; then default_cert=2; fi
+    while :; do
+        printf '%s\n' '' '独立 HTTPS · 证书来源' \
+            '  1. 自动申请免费证书 · 公网域名，自动续期和热加载' \
+            '  2. 已有证书和私钥 · 支持含 IP 地址的证书，自动热加载' '  0. 返回访问方式' >&2
+        ask "选择证书来源 [$default_cert]。 "
+        case "${answer:-$default_cert}" in
+            0) return 1 ;;
+            1) if valid_domain "$host"; then break; fi; printf '%s\n' '自动申请需要公网域名。' >&2 ;;
+            2)
+                find_certificate
+                ask "PEM 完整证书链文件路径${suggested_cert:+ [$suggested_cert]}。 "
+                tls_cert_source=${answer:-$suggested_cert}
+                ask "PEM 私钥文件路径（无密码）${suggested_key:+ [$suggested_key]}。 "
+                tls_key_source=${answer:-$suggested_key}
+                [ -n "$tls_cert_source$tls_key_source" ] || fail '独立 HTTPS 需要证书和私钥。'
+                resolve_certificate_sources
+                return 0 ;;
+            *) printf '%s\n' '请选择 1、2 或 0。' >&2 ;;
+        esac
+    done
+    recommended_challenge=1
+    if port_taken 80; then recommended_challenge=2; if port_taken 443; then recommended_challenge=3; fi; fi
+    printf '%s\n' '' '请选择域名验证方式，续期时也需要这些条件。' \
+        '  1. HTTP 验证 · 公网 TCP 80 直达本机' \
+        '  2. TLS 验证 · 公网 TCP 443 直达本机，可与本面板共用' \
+        '  3. DNS 验证 · 无需占用 80、443，需要 DNS 服务商的 API 授权' '  0. 返回访问方式' >&2
+    while :; do
+        ask "验证方式 [$recommended_challenge]。 "
+        case "${answer:-$recommended_challenge}" in
+            1) if ! port_taken 80; then acme=http; break; fi; printf '%s\n' '80 已被占用，请改选 TLS 或 DNS 验证。' >&2 ;;
+            2) if ! port_taken 443; then acme=tls; break; fi; printf '%s\n' '443 已被占用，请改选 HTTP 或 DNS 验证。' >&2 ;;
+            3)
+                printf '%s\n' '  1. Cloudflare    2. 阿里云 DNS    3. 腾讯云 DNSPod    4. 华为云 DNS' >&2
+                ask '选择 DNS 服务商，输入 0 返回。 '
+                case "$answer" in
+                    1) acme=cloudflare; printf '%s\n' '文件只需一行 API_TOKEN=令牌' >&2 ;;
+                    2) acme=alidns ;;
+                    3) acme=tencentcloud ;;
+                    4) acme=huaweicloud ;;
+                    0) return 1 ;;
+                    *) printf '%s\n' '请选择已有的服务商。' >&2; continue ;;
+                esac
+                if [ "$acme" != cloudflare ]; then printf '%s\n' '文件用两行分别填写 ACCESS_KEY_ID=标识 和 ACCESS_KEY_SECRET=密钥。' >&2; fi
+                printf '%s\n' '只授予目标域名的必要权限。已有凭据文件可填写路径，切勿在路径处粘贴密钥。' >&2
+                ask '服务器上的凭据文件路径 [回车后在向导中隐藏输入]。 '
+                if [ -n "$answer" ]; then dns_file=$answer; resolve_dns; else prompt_dns=true; fi
+                break ;;
+            0) return 1 ;;
+            *) printf '%s\n' '请选择 1、2、3 或 0。' >&2 ;;
+        esac
+    done
+    while :; do
+        ask "证书联系邮箱${previous_email:+ [$previous_email]}。 "
+        email=${answer:-$previous_email}
+        if valid_email "$email"; then break; fi
+        printf '%s\n' '请输入有效邮箱。' >&2
+    done
+    printf '%s\n' "请阅读 Let's Encrypt 订户协议 https://letsencrypt.org/repository/" \
+        '同意后将提交域名和邮箱，申请公开证书并自动续期。' >&2
+    confirm '同意协议后才能申请证书。'
+    accept_terms=true
+    return 0
+}
+
+# Only display configuration. Do not edit or reload a third-party site.
+proxy_guide() {
+    [ "$previous_mode" = domain ] || fail '当前未选择已有 HTTPS 反代。请从 c → 2 设置域名和端口。'
+    previous_origin
+    cat <<PROXY
+浏览器入口  $origin/
+仅向公网开放 TCP $previous_https。宿主机反代使用 http://127.0.0.1:$previous_port
+容器反代须接入 nodehub_default，把下面的上游改成 http://nodehub:8787。
+
+Nginx · 替换证书路径后合并到现有站点，保留原始域名和端口
+server {
+    listen $previous_https ssl;
+    server_name $host;
+    ssl_certificate /etc/letsencrypt/live/$host/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/$host/privkey.pem;
+    access_log off;
+    client_max_body_size 32m;
+    location / {
+        proxy_set_header Host \$http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_pass http://127.0.0.1:$previous_port;
+    }
+}
+
+Caddy · 合并进现有 Caddyfile，证书由 Caddy 管理
+$origin {
+    reverse_proxy 127.0.0.1:$previous_port
+}
+
+宝塔 / 1Panel · 为 $host 添加站点，启用 HTTPS，设置监听端口 $previous_https。
+将根路径 / 反向代理到上面的上游，发送域名填 \$http_host，不要改写路径。
+检查并重载站点配置后运行 nh --diagnose 验证实际入口。以上配置仅展示，未修改已有网站。
+PROXY
+}
+certificate_menu() {
+    if [ "$previous_mode" != tls ]; then
+        printf '%s\n' '独立 HTTPS 证书请从 c → 3 配置。已有反代和 Funnel 的证书由对应服务管理。' >&2
+        return 1
+    fi
+    nodehub_docker exec "$containers" /nodehub -cert-action status || :
+    printf '%s\n' '' '  1. 证书详情         2. 检查续期或重新读取证书' \
+        '  3. 立即申请新证书   4. 暂停自动续期   5. 恢复续期' \
+        '  6. 更换证书或验证方式   7. 续期日志   8. 失败通知' '  0. 返回' >&2
+    while :; do
+        ask '证书操作 [0]。 '
+        case "${answer:-0}" in
+            0) return 1 ;;
+            1) cert_action=status ;;
+            2) cert_action=check ;;
+            3) printf '%s\n' '强制申请会占用 CA 配额。' >&2; confirm '请确认强制申请。'; cert_action=force ;;
+            4) printf '%s\n' '暂停后证书可能过期。' >&2; confirm '请确认暂停。'; cert_action=pause ;;
+            5) cert_action=resume ;;
+            6) reconfigure=true; mode=tls; return 0 ;;
+            7) cert_action=logs ;;
+            8) cert_action=webhook ;;
+            *) continue ;;
+        esac
+        action=e; return 0
+    done
+}
+certificate_command() {
+    [ "$previous_mode" = tls ] || fail '请先配置独立 HTTPS。反向代理和 Funnel 证书由相应服务管理。'
+    case "$cert_action" in
+        logs) nodehub_docker logs --tail 300 "$containers" 2>&1 | grep -E 'HTTPS (证书|提醒|连续失败|告警)' || printf '%s\n' '未找到最近的证书日志。'; return ;;
+        webhook)
+            if [ -t 0 ]; then
+                printf '%s\n' '输入通知 Webhook 的 HTTPS 地址，输入 off 关闭。地址不会回显。' >&2
+                tty_state=$(stty -g); trap 'stty "$tty_state"' EXIT; trap 'exit 1' INT TERM HUP
+                stty -echo
+                IFS= read -r hook || exit 1
+                stty "$tty_state"; trap - EXIT INT TERM HUP
+                printf '%s\n' "$hook" | nodehub_docker exec -i "$containers" /nodehub -cert-action webhook
+            else
+                nodehub_docker exec -i "$containers" /nodehub -cert-action webhook
+            fi
+            printf '%s\n' '通知设置已更新。'; return ;;
+        status|check|force|pause|resume) nodehub_docker exec "$containers" /nodehub -cert-action "$cert_action" ;;
+        *) fail '未知证书操作，请用 --help 查看。' ;;
+    esac
+    case "$cert_action" in pause) printf '%s\n' '自动续期已暂停。' ;; resume) printf '%s\n' '自动续期已恢复。' ;; esac
+}
+
+
 access_menu() {
     interactive=true
     printf '\nNodeHub v%s · 服务器管理\n' "$version" >&2
@@ -509,12 +809,22 @@ access_menu() {
         printf '项目目录  %s\n' "$PWD" >&2
         printf '%s\n' '' '  s. 网址与状态（默认）    d. 诊断打不开的问题' \
             '  c. 修改访问方式或端口    u. 升级应用，保留入口和数据' \
+            '  a. 只改端口，沿用域名和证书' \
+            '  e. HTTPS 证书管理        p. 生成反代配置    v. 恢复上次入口' \
             '  l. 最近日志              k. 首次初始化密钥' \
             '  b. 启动    r. 重启       t. 停止    n. 修复快捷命令' '  q. 退出' >&2
         while :; do
             ask '选择管理操作 [s]。 '
             case "${answer:-s}" in
-                s|d|l|k|b|r|t|n) action=${answer:-s}; return ;;
+                a)
+                    if [ "$previous_mode" = funnel ]; then printf '%s\n' 'Funnel 的端口和转发需一并修改，请选 c → 4。' >&2; continue; fi
+                    if [ "$previous_mode" = domain ]; then
+                        printf '%s\n' '此处仅修改本机上游端口。浏览器端口请选 c → 2，同时修改反代站点。' >&2
+                    fi
+                    reconfigure=true; mode=keep; port_only=true; return ;;
+                e) if certificate_menu; then if [ -n "$action" ]; then return; fi; break; fi; continue ;;
+                v) restore_entry=true; reconfigure=true; return ;;
+                s|d|l|k|b|r|t|n|p) action=${answer:-s}; return ;;
                 c) if [ -n "$containers" ]; then reconfigure=true; else upgrade=true; fi; break ;;
                 0|u)
                     if [ "$found" = false ] && [ -z "$containers" ]; then
@@ -528,33 +838,34 @@ access_menu() {
             esac
         done
     fi
-    for common_port in 80 443; do
-        if port_taken "$common_port"; then printf '端口 %s 已被占用，可使用其他空闲端口。\n' "$common_port" >&2; fi
-    done
-    printf '%s\n' '' '选择浏览器访问方式' \
-        '  1. IP 或域名 + HTTP 端口 · 无需证书，仅供可信网络' \
-        '  2. 已有 HTTPS 反代 · 宝塔、1Panel、Nginx 或 Caddy' \
-        '  3. 独立 HTTPS 端口 · 自备有效证书和私钥，端口可改' \
-        '  4. 免自有域名 HTTPS · Tailscale Funnel，需账号授权' '  q. 返回并退出' >&2
+    recommend_access
     while :; do
-        ask '选择访问方式 [q]。 '
-        case "${answer:-q}" in
-            1) mode=direct; break ;;
-            2) mode=domain; break ;;
-            3) mode=tls; break ;;
-            4) mode=funnel; break ;;
-            q) exit 0 ;;
-            *) printf '%s\n' '请选择菜单中列出的选项。' >&2 ;;
-        esac
-    done
-    if [ "$mode" = domain ] || [ "$mode" = tls ]; then
-      if [ "$mode" = domain ]; then
-        printf '%s\n' '需要已配置的 HTTPS 站点。这里只对接反代，不会签发证书或创建站点。' \
-            '宿主机反代可用 127.0.0.1。容器反代须共享网络，不能用自身的 127.0.0.1。' >&2
-      else
-        printf '%s\n' 'NodeHub 将直接提供 HTTPS，不占用其他网站端口。请提供服务器上的有效证书链和私钥路径。' \
-            '证书需包含此域名且尚未过期。不会自动申请证书，也不接受跳过证书验证。' >&2
-      fi
+        if [ -z "$mode" ]; then
+            printf '%s\n' '' '选择浏览器访问方式' \
+                '  1. IP 或域名 + HTTP 端口 · 仅本机或可信内网，明文访问' \
+                '     http://192.168.1.10:8787' \
+                '  2. 已有 HTTPS 反代 · 宝塔、1Panel、Nginx 或 Caddy' \
+                '     https://panel.example.org' \
+                '  3. 独立 HTTPS 端口 · 自动申请并续期，或使用已有证书' \
+                '     https://panel.example.org:18443' \
+                '  4. 免自有域名 HTTPS · Tailscale Funnel，需账号授权' '  q. 返回并退出' >&2
+            ask "选择访问方式 [$recommended]。 "
+            case "${answer:-$recommended}" in
+                1) mode=direct ;;
+                2) mode=domain ;;
+                3) mode=tls ;;
+                4) mode=funnel ;;
+                q|0) exit 0 ;;
+                *) printf '%s\n' '请选择菜单中列出的选项。' >&2; continue ;;
+            esac
+        fi
+        if [ "$mode" != domain ] && [ "$mode" != tls ]; then break; fi
+        if [ "$mode" = domain ]; then
+            printf '%s\n' '已有站点负责 HTTPS 证书。选 p 可查看 Nginx、Caddy 和面板配置。' \
+                '宿主机上游用 127.0.0.1，容器反代用共享网络中的 nodehub:8787。' >&2
+        else
+            printf '%s\n' '填公网域名后可自动申请证书。有 IPv4 证书时也可填 IP。' >&2
+        fi
         suggested_host=
         if [ "$previous_mode" = "$mode" ]; then
             suggested_host=$previous_host
@@ -574,20 +885,21 @@ access_menu() {
                 printf '%s\n' '端口必须为 1 到 65535 的整数。' >&2
             done
         fi
-        if [ "$mode" = tls ]; then
-            ask 'PEM 完整证书链文件路径。 '
-            tls_cert_source=$answer
-            ask 'PEM 私钥文件路径（无密码）。 '
-            tls_key_source=$answer
-            [ -n "$tls_cert_source$tls_key_source" ] || fail '独立 HTTPS 需要证书和私钥。'
-            resolve_certificate_sources
-        fi
-    elif [ "$mode" = direct ]; then
-        suggested_host=
-        case "$previous_mode" in ip|direct|domain) suggested_host=$previous_host ;; esac
+        if [ "$mode" = domain ] || choose_certificate; then break; fi
+        mode=; host=; https_set=false; https_port=443; acme=; email=; dns_file=; prompt_dns=false
+    done
+    if [ "$mode" = direct ]; then
+        printf '%s\n' '按 Enter 只允许服务器本机访问。输入 IPv4 或域名监听所有网卡，输入 lan 绑定指定网卡。' >&2
         while :; do
-            ask "浏览器能访问的服务器 IPv4 或域名${suggested_host:+ [$suggested_host]}。 "
-            host=${answer:-$suggested_host}
+            ask '浏览器访问地址 [本机]。 '
+            case "$answer" in
+                '') mode=local; host=; break ;;
+                lan)
+                    ask '服务器的网卡 IPv4 地址。 '
+                    if ! valid_ipv4 "$answer"; then printf '%s\n' '请输入有效的网卡 IPv4。' >&2; continue; fi
+                    bind_choice=$answer; host=$answer; break ;;
+                *) host=$answer ;;
+            esac
             if normalize_direct; then break; fi
             printf '%s\n' '可填 IPv4、域名或 http://地址:端口/。HTTP 不支持 https://。' >&2
         done
@@ -613,7 +925,9 @@ probe_local() {
         tls) probe_resolve="$host:$port:127.0.0.1"
              if probe "$origin" local; then probe_resolve=; return 0; fi
              probe_resolve=; return 1 ;;
-        *) probe "http://127.0.0.1:$port" ;;
+        *) local_ip=${bind:-$previous_bind}
+           if [ "$local_ip" = 0.0.0.0 ]; then local_ip=127.0.0.1; fi
+           probe "http://$local_ip:$port" local ;;
     esac
 }
 # A parking page can return HTTP 200 for every path. Require both the
@@ -679,7 +993,7 @@ report_entry() {
                         '没有 HTTPS 反代时，打开菜单选 c → 1 改为受限 HTTP 直连、c → 3 配置独立 HTTPS，或 c → 4 使用 Funnel。' \
                         '修改入口保留账号和节点，无需重装。' >&2
                 elif [ "$1" = tls ]; then
-                    printf '独立 HTTPS 监听 TCP %s。请核对域名解析和入站规则，证书更换后需通过 c → 3 重新载入。\n' "$port" >&2
+                    printf '独立 HTTPS 监听 TCP %s。请核对域名解析和入站规则，选 e 检查证书、续期和热加载。\n' "$port" >&2
                 else
                     printf '%s\n' '请检查 tailscale funnel status、DNS 和设备授权。' >&2
                 fi
@@ -715,6 +1029,7 @@ retire_installer() {
         install-online.sh:0d4fd968fd59d85768c5050b2f6e24a8fbfccb5e28fca05e7e7583986d2e46cb) ;;
         install.sh:5e751c5543a1f4890197d9891bde65539842d65e4f85ce121ba7bfb4cd41863a) ;;
         install-online.sh:ac5c69e7d7021b8347ffcd416a61dce89ba1c11f88c4bf444eac0a262eaf41db|install.sh:8695a67021a16e836d944d727986640b8d36d9bc83e51e19457e264203c9739a) ;;
+        install-online.sh:6df03cfa3f7d14d7923ee82c3268f655d142d892d4f846fedf9fc74630992d0d|install.sh:877bd19563ca8b29e33c3ef30fc7e828abc227b3bd6594203dd62d1185c1154a) ;;
         *) return 0 ;;
     esac
     cp -p "$old" "$backup/$old" && ln -s "$manager" "$work/$old" &&
@@ -799,6 +1114,8 @@ latest_update() {
 manage() {
     [ -n "$containers" ] || fail '未找到已安装的 NodeHub 容器。'
     case "$action" in
+        p) proxy_guide; exit 0 ;;
+        e) certificate_command; exit 0 ;;
         n) shortcut || fail '快捷命令已占用或目录不在 PATH，请使用原管理脚本。'; exit 0 ;;
         l) nodehub_docker logs --tail 50 "$containers"; exit 0 ;;
         k)
@@ -814,7 +1131,13 @@ manage() {
     esac
     show_existing
     [ "$was_running" = true ] || fail '容器已停止。在菜单中选 b 启动。'
-    nodehub_docker exec "$containers" /nodehub -healthcheck || fail '容器健康检查失败，请查看日志。'
+    if ! nodehub_docker exec "$containers" /nodehub -healthcheck; then
+        if [ -n "$previous_acme" ]; then
+            nodehub_docker exec "$containers" /nodehub -cert-action status || :
+            fail 'HTTPS 尚未就绪。运行 nh --cert logs 查看失败原因，修复后选 e 检查或更换验证方式。'
+        fi
+        fail '容器健康检查失败，请查看日志。'
+    fi
     version=$(nodehub_docker exec "$containers" /nodehub -version | awk 'NR==1 && $1=="NodeHub" {print $2}')
     [ -n "$version" ] || fail '无法读取运行版本。'
     previous_origin
@@ -828,6 +1151,7 @@ manage() {
         exit 1
     fi
     printf 'NodeHub v%s 正在运行。\n' "$version"
+    if [ "$previous_mode" = tls ] && grep -q '^      ACME_METHOD:' "$manifest"; then nodehub_docker exec "$containers" /nodehub -cert-action status || :; fi
     if [ "$action" = d ]; then
         printf '%s\n' '本机健康检查与登录页已通过。继续检查保存的浏览器入口。'
         case "$previous_mode" in
@@ -841,6 +1165,11 @@ manage() {
     exit 0
 }
 load_entry
+own_challenge=
+if [ "$was_running" = true ] && [ -f "$manifest" ]; then
+    if grep -Fqx '      - "0.0.0.0:80:9080"' "$manifest"; then own_challenge=80; fi
+    if grep -Fqx '      - "0.0.0.0:443:9443"' "$manifest"; then own_challenge=443; fi
+fi
 if [ -n "$containers" ]; then shortcut >/dev/null || :; fi
 if [ "$existing" = true ]; then
     if [ "$upgrade" = false ] && [ "$reconfigure" = false ] && [ -n "$mode" ]; then
@@ -861,6 +1190,32 @@ elif [ -z "$mode" ] && [ "$upgrade" = true ]; then
     mode=keep
 fi
 if [ "$update" = true ]; then latest_update; exit $?; fi
+# Restore only the previous access settings. Keep the installed image and
+# subscription base, and apply the usual validation and rollback path.
+if [ "$restore_entry" = true ]; then
+    [ -f .nodehub-last-entry ] && [ ! -L .nodehub-last-entry ] || fail '尚无可恢复的入口备份。'
+    IFS=' ' read -r backup_id backup_digest < .nodehub-last-entry || fail '入口备份记录无效。'
+    printf '%s\n' "$backup_id" | grep -Eq '^[.]nodehub-backup[.][A-Za-z0-9]{8}$' || fail '入口备份目录无效。'
+    settings_file=$backup_id/.env
+    [ ! -L "$backup_id" ] && [ ! -L "$settings_file" ] && [ -f "$settings_file" ] || fail '原入口备份已移动。'
+    saved_digest=$(sha256sum "$settings_file")
+    [ "${saved_digest%% *}" = "$backup_digest" ] || fail '备份已变更，取消恢复。'
+    load_entry
+    mode=$previous_mode; host=$previous_host; port=$previous_port; port_set=true
+    case "$mode" in
+        domain|tls) https_port=$previous_https; https_set=true; tls_dir=$previous_tls_dir
+            acme=$previous_acme; email=$previous_email ;;
+        direct|ip) bind_choice=$previous_bind ;;
+        local) : ;;
+        funnel) funnel_port=$previous_https ;;
+        *) fail '备份中没有已知的入口。' ;;
+    esac
+    previous_origin
+    printf '准备恢复  %s/\n' "$origin"
+    if [ "$interactive" = true ]; then confirm '请确认恢复上次访问设置。'; fi
+    settings_file=.env
+    load_entry
+fi
 if [ "$reconfigure" = true ]; then
     [ -n "$containers" ] || fail '修改入口需要已有容器。请先恢复原服务。'
     installed_version=$(nodehub_docker exec "$containers" /nodehub -version | awk 'NR==1 && $1=="NodeHub" {print $2}')
@@ -880,18 +1235,47 @@ if [ "$existing" = true ]; then
         fi
     fi
 fi
+if [ "$previous_mode" = tls ] && [ -z "$tls_cert_source$tls_key_source$acme" ] && [ "$restore_entry" = false ] &&
+    { [ "$mode" = keep ] || { [ "$mode" = tls ] && [ "$host" = "$previous_host" ]; }; }; then
+    acme=$previous_acme; email=$previous_email; tls_dir=$previous_tls_dir
+fi
+if [ -n "$acme" ]; then
+    if [ "$mode" = keep ]; then host=$previous_host; fi
+    valid_domain "$host" && valid_email "$email" || fail '自动申请需要公网域名和邮箱。'
+    case "$host" in *.local|*.localhost|*.internal|*.home.arpa) fail '自动申请需要公网域名。' ;; esac
+    if [ "$reconfigure" = true ]; then
+        printf '%s\n' "$installed_version" | awk -F. '$1==0 && $2==1 && $3>=13 {ok=1} END {exit !ok}' || fail '自动证书需要 v0.1.13 或更新版本，请先选 u 升级。'
+    fi
+    case "$acme" in http) challenge_port=80 ;; tls) challenge_port=443 ;; esac
+fi
+check_challenge_port() {
+    if [ -n "$challenge_port" ] && port_taken "$challenge_port"; then
+        fail "验证端口 $challenge_port 已被占用。可选 DNS 验证、自备证书或已有反代，原服务未变更。"
+    fi
+}
+check_challenge_port
 { [ "$mode" = domain ] || [ "$mode" = tls ]; } || [ "$https_set" = false ] || fail '--https-port 只能配合 --domain 或 --tls 使用。'
 if [ "$mode" = tls ]; then
     if [ "$https_set" = true ]; then
         [ "$port_set" = false ] || [ "$port" = "$https_port" ] || fail '独立 HTTPS 网址端口与 --port 冲突。'
         port=$https_port
         port_set=true
-    elif [ "$previous_mode" != tls ] && [ "$port_set" = false ]; then port=18443
+    elif [ "$previous_mode" != tls ] && [ "$port_set" = false ]; then
+        port=18443
+        if [ -n "$acme" ] && ! port_taken 443; then port=443; fi
     fi
 fi
 valid_port "$https_port" || fail '浏览器 HTTPS 端口必须为 1 到 65535 的整数。'
 choose_port
 if [ "$mode" = tls ]; then https_port=$port; fi
+if [ "$mode" = keep ] && [ "$port" != "$previous_port" ]; then
+    case "$previous_mode" in
+        direct|ip)
+            printf '明文 HTTP 将改用端口 %s，请确认已限制新端口来源。\n' "$port" >&2
+            [ "$ip_confirmed" = true ] || confirm '请确认新端口的网络限制，非交互时传入 --confirm-ip。'
+            ip_confirmed=false ;;
+    esac
+fi
 [ -z "$tls_cert_source$tls_key_source" ] || [ "$mode" = tls ] || { [ "$mode" = keep ] && [ "$previous_mode" = tls ]; } || fail '证书文件只能配合独立 HTTPS 使用。'
 if { [ "$mode" = tls ] || { [ "$mode" = keep ] && [ "$previous_mode" = tls ]; }; } && [ "$reconfigure" = true ]; then
     printf '%s\n' "$installed_version" | awk -F. '$1==0 && $2==1 && $3>=12 {ok=1} END {exit !ok}' || fail '当前应用尚不支持独立 HTTPS。请先选 u 升级，或使用新版包的 --upgrade --tls。原服务未变更。'
@@ -924,16 +1308,16 @@ case "$mode" in
     ip|direct)
         if [ "$mode" = ip ]; then valid_ipv4 "$host" || fail '请输入服务器可访问的 IPv4 地址。'
         else valid_ipv4 "$host" || valid_domain "$host" || fail '请输入服务器可访问的 IPv4 或域名。'; fi
-        printf '%s\n' "明文 HTTP 会监听所有 IPv4 网卡。请先在云防火墙或可信网络限制端口 $port 的来源。" >&2
+        bind=${bind_choice:-0.0.0.0}
+        printf '%s\n' "明文 HTTP 会监听 $bind。请先在云防火墙或可信网络限制端口 $port 的来源。" >&2
         [ "$ip_confirmed" = true ] || confirm '请先限制网络来源，再传入 --confirm-ip。'
-        bind=0.0.0.0
         origin="http://$host:$port" ;;
     tls)
-        valid_domain "$host" || fail '请输入证书对应的 HTTPS 域名。'
+        valid_domain "$host" || valid_ipv4 "$host" || fail '请输入证书对应的 HTTPS 域名或 IPv4。'
         bind=0.0.0.0
         secure=true
         https_origin "$port"
-        if [ -z "$tls_cert_source$tls_key_source" ]; then
+        if [ -z "$tls_cert_source$tls_key_source$acme$tls_dir" ]; then
             [ "$previous_mode" = tls ] && [ "$host" = "$previous_host" ] || fail '请用 --tls-cert 和 --tls-key 提供证书和私钥。'
         fi ;;
     domain)
@@ -1009,6 +1393,11 @@ cleanup() {
                 printf '旧服务恢复失败，请检查 %s 和 docker compose ps。\n' "$backup" >&2
         fi
     fi
+    # Discard an unused credential copy on failed preflight. A UID-mapped
+    # directory may require the service owner to remove it manually.
+    if [ -n "$new_tls_dir" ] && [ -d "$new_tls_dir" ] && [ "$(setting NODEHUB_TLS_DIR)" != "$new_tls_dir" ]; then
+        rm -rf "$new_tls_dir" 2>/dev/null || printf '未能清理未使用的受限目录 %s。\n' "$new_tls_dir" >&2
+    fi
     [ -z "$work" ] || rm -rf "$work"
     if [ "$locked" = true ]; then rmdir .nodehub-install.lock; fi
 }
@@ -1042,18 +1431,42 @@ else
     expected=$compose_sha256
 fi
 (cd "$work" && printf '%s  compose.yaml\n' "$expected" | sha256sum -c - >/dev/null) || fail 'Compose 文件校验失败。未启动容器。'
-if [ -n "$tls_cert_source$tls_key_source" ]; then
+# Only the two explicit ACME challenge mappings are supported. A panel on
+# 443 handles ALPN itself. DNS and manual mode need no extra listener.
+if [ -n "$acme$previous_acme" ]; then
+    mapping_line=
+    case "$acme" in
+        http) mapping_line='      - "0.0.0.0:80:9080"' ;;
+        tls) if [ "$port" != 443 ]; then mapping_line='      - "0.0.0.0:443:9443"'; fi ;;
+    esac
+    awk -v mapping="$mapping_line" '
+        $0=="      - \"0.0.0.0:80:9080\"" || $0=="      - \"0.0.0.0:443:9443\"" {next}
+        { print }
+        $0=="    ports:" && mapping!="" { print mapping }
+    ' "$work/compose.yaml" > "$work/ports.yaml"
+    official_manifest "$work/ports.yaml" || fail '无法核对域名验证端口配置，未修改服务。'
+    mv "$work/ports.yaml" "$work/compose.yaml"
+fi
+if [ -n "$dns_file" ] || [ "$prompt_dns" = true ]; then
+    case "$PWD" in *,*) fail 'DNS 验证的项目目录不能包含逗号。' ;; esac
+    new_tls_dir=$(mktemp -d ./.nodehub-tls.XXXXXXXX)
+    if [ "$prompt_dns" = true ]; then
+        write_dns_credentials > "$new_tls_dir/dns.env"
+    else
+        cp "$dns_file" "$new_tls_dir/dns.env"
+    fi
+    chmod 600 "$new_tls_dir/dns.env"
+    tls_dir=$new_tls_dir
+elif [ -n "$tls_cert_source$tls_key_source" ]; then
     case "$PWD" in *,*) fail '独立 HTTPS 的项目目录不能包含逗号。' ;; esac
     new_tls_dir=$(mktemp -d ./.nodehub-tls.XXXXXXXX)
     cp "$tls_cert_source" "$new_tls_dir/cert.pem"
     cp "$tls_key_source" "$new_tls_dir/key.pem"
     chmod 600 "$new_tls_dir/cert.pem" "$new_tls_dir/key.pem"
     tls_dir=$new_tls_dir
-elif [ "$mode" = tls ] || { [ "$mode" = keep ] && [ "$previous_mode" = tls ]; }; then
-    tls_dir=$previous_tls_dir
 fi
 if [ -f .env ]; then
-    awk '!/^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT|NODEHUB_TLS_DIR|TLS_CERT_FILE|TLS_KEY_FILE|TLS_HOSTNAME)=/' .env > "$work/.env"
+    awk '!/^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT|NODEHUB_TLS_DIR|TLS_CERT_FILE|TLS_KEY_FILE|TLS_HOSTNAME|ACME_METHOD|ACME_EMAIL)=/' .env > "$work/.env"
 else
     echo PUBLIC_BASE_URL= > "$work/.env"
 fi
@@ -1065,12 +1478,17 @@ case "$entry" in
     unknown) host=; https_port= ;;
 esac
 printf 'NODEHUB_ENTRY=%s\nNODEHUB_HOST=%s\nNODEHUB_HTTPS_PORT=%s\n' "$entry" "$host" "$https_port" >> "$work/.env"
-if [ "$entry" = tls ]; then
+if [ -n "$acme" ]; then
+    printf 'ACME_METHOD=%s\nACME_EMAIL=%s\nTLS_HOSTNAME=%s\n' "$acme" "$email" "$host" >> "$work/.env"
+    if [ -n "$tls_dir" ]; then printf 'NODEHUB_TLS_DIR=%s\n' "$tls_dir" >> "$work/.env"; fi
+elif [ "$entry" = tls ]; then
     printf 'NODEHUB_TLS_DIR=%s\nTLS_CERT_FILE=/tls/cert.pem\nTLS_KEY_FILE=/tls/key.pem\nTLS_HOSTNAME=%s\n' "$tls_dir" "$host" >> "$work/.env"
 fi
 if [ "$reconfigure" = true ] && [ "$bind" = "$previous_bind" ] && [ "$port" = "$previous_port" ] &&
     [ "$secure" = "$previous_secure" ] && [ "$entry" = "$previous_mode" ] &&
-    [ "$host" = "$previous_host" ] && [ "$https_port" = "$previous_https" ] && [ -z "$new_tls_dir" ]; then
+    [ "$host" = "$previous_host" ] && [ "$https_port" = "$previous_https" ] && [ -z "$new_tls_dir" ] &&
+    [ "$acme" = "$previous_acme" ] && [ "$email" = "$previous_email" ] && [ "$tls_dir" = "$previous_tls_dir" ] &&
+    cmp -s "$manifest" "$work/compose.yaml"; then
     probe_local || fail "本机检查失败。$probe_error。"
     printf '%s\n' '访问配置没有变化，保持当前容器运行。'
     report_entry "$entry"
@@ -1097,21 +1515,40 @@ if [ "$entry" = tls ]; then
     if [ "$reconfigure" = true ]; then tls_image=$(nodehub_compose config --images)
     elif [ "$offline" = true ]; then tls_image="nodehub:$version"
     else tls_image="ghcr.io/mini3535/nodehub:$version"; fi
-    [ -n "$tls_dir" ] && [ -d "$tls_dir" ] || fail '证书目录不存在，原服务未变更。'
-    printf '%s\n' '正在校验证书链、私钥、域名和有效期。证书文件仅保存在当前服务器。'
-    tls_check=--check-tls
-    tls_user=10001:10001
-    tls_mount="type=bind,src=$PWD/$tls_dir,dst=/tls,readonly"
-    if [ -n "$new_tls_dir" ]; then tls_check=--prepare-tls; tls_user=0:0; tls_mount="type=bind,src=$PWD/$tls_dir,dst=/tls"; fi
-    nodehub_docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
-        --security-opt no-new-privileges:true --user "$tls_user" --mount "$tls_mount" "$tls_image" \
-        "$tls_check" -tls-cert /tls/cert.pem -tls-key /tls/key.pem -tls-name "$host" || fail '证书检查失败。原服务未变更，请核对文件、域名、有效期和证书链。'
+    if [ -n "$acme" ]; then
+        grep -q '^      ACME_METHOD:' "$work/compose.yaml" || fail '当前清单不支持自动 HTTPS，请先升级。'
+        case "$acme" in
+            http|tls) printf '使用 %s 验证，请保持公网 TCP %s 直达本机。\n' "$acme" "$challenge_port" ;;
+            *)
+                [ -n "$tls_dir" ] && [ -d "$tls_dir" ] && [ ! -L "$tls_dir" ] || fail 'DNS 凭据目录不存在，原服务未变更。'
+                if [ -n "$new_tls_dir" ]; then
+                    nodehub_docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
+                        --security-opt no-new-privileges:true --user 0:0 --mount "type=bind,src=$PWD/$tls_dir,dst=/tls" \
+                        "$tls_image" -prepare-dns "$acme" || fail 'DNS 凭据格式或权限有误，原服务未变更。'
+                fi
+                nodehub_docker run --rm --pull never --network none --read-only --cap-drop ALL \
+                    --security-opt no-new-privileges:true --user 10001:10001 --mount "type=bind,src=$PWD/$tls_dir,dst=/tls,readonly" \
+                    "$tls_image" -check-dns "$acme" || fail '服务无法读取 DNS 凭据。请检查文件格式、权限和所有者，原服务未变更。'
+                printf '使用 %s DNS 验证，无需额外开放 80 和 443。\n' "$acme" ;;
+        esac
+    else
+        [ -n "$tls_dir" ] && [ -d "$tls_dir" ] && [ ! -L "$tls_dir" ] || fail '证书目录不存在，原服务未变更。'
+        printf '%s\n' '正在校验证书链、私钥、域名和有效期。证书文件仅保存在当前服务器。'
+        tls_check=--check-tls
+        tls_user=10001:10001
+        tls_mount="type=bind,src=$PWD/$tls_dir,dst=/tls,readonly"
+        if [ -n "$new_tls_dir" ]; then tls_check=--prepare-tls; tls_user=0:0; tls_mount="type=bind,src=$PWD/$tls_dir,dst=/tls"; fi
+        nodehub_docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
+            --security-opt no-new-privileges:true --user "$tls_user" --mount "$tls_mount" "$tls_image" \
+            "$tls_check" -tls-cert /tls/cert.pem -tls-key /tls/key.pem -tls-name "$host" || fail '证书检查失败。原服务未变更，请核对文件、域名、有效期和证书链。'
+    fi
 fi
 inspect_project
 [ "$identity" = "$initial" ] || fail '部署状态已变化，请重新运行。'
 check_files
 read_ports
 check_port || fail '端口占用情况已变化，请重新选择。'
+check_challenge_port
 current=$(file_state)
 [ "$current" = "$snapshot" ] || fail '配置已被修改，请重新运行。'
 if [ "$existing" = true ]; then
@@ -1123,14 +1560,35 @@ if [ "$existing" = true ]; then
 fi
 mv "$work/compose.yaml" "$manifest"
 mv "$work/.env" .env
-if ! nodehub_compose up -d --wait --wait-timeout 90 --no-build --pull never ||
+start_wait=90
+if [ -n "$acme" ]; then
+    start_wait=360
+    printf '%s\n' '正在等待 HTTPS 就绪。首次验证和签发可能需要几分钟，失败时不会改用 HTTP。'
+fi
+if ! nodehub_compose up -d --wait --wait-timeout "$start_wait" --no-build --pull never ||
     ! nodehub_compose exec -T nodehub /nodehub -healthcheck; then
+    if [ -n "$acme" ]; then
+        nodehub_compose logs --tail 40 nodehub 2>&1 | grep 'HTTPS ' >&2 || :
+        if [ "$existing" = false ]; then
+            shortcut || :
+            printf '%s\n' '首次签发尚未完成。容器运行时会自动重试。用 nh --cert logs 查看原因，选 e 更换验证方式，或选 c 更换入口。' >&2
+        fi
+    fi
     fail 'NodeHub 未通过启动检查。请在项目目录检查 docker compose ps 和 docker compose logs。'
 fi
 published=$(nodehub_compose port nodehub 8787)
 [ "$published" = "$bind:$port" ] || fail "实际端口映射为 $published，与期望的 $bind:$port 不同。没有配置公网入口。"
 probe_local || fail "服务器本机端口 $port 验证失败。$probe_error。"
 rollback=false
+if [ -n "$backup" ] && [ -f "$backup/.env" ] && [ "$previous_mode" != unknown ] &&
+    { [ "$entry" != "$previous_mode" ] || [ "$host" != "$previous_host" ] || [ "$port" != "$previous_port" ] ||
+      [ "$bind" != "$previous_bind" ] || [ "$https_port" != "$previous_https" ] || [ "$tls_dir" != "$previous_tls_dir" ] ||
+      [ "$acme" != "$previous_acme" ] || [ "$email" != "$previous_email" ]; }; then
+    saved_digest=$(sha256sum "$backup/.env")
+    printf '%s %s\n' "${backup#./}" "${saved_digest%% *}" > "$work/last-entry"
+    mv -f "$work/last-entry" .nodehub-last-entry
+    printf '%s\n' '可通过 nh → v 恢复上次入口，应用版本和数据保持不变。'
+fi
 if ! shortcut; then
     printf '快捷命令未安装。可用 sh %s %s 打开菜单。\n' "$(shell_quote "$PWD/.nodehub-manager.sh")" "$(shell_quote "$PWD")"
 fi
@@ -1147,8 +1605,14 @@ fi
 printf '项目目录  %s\n' "$PWD"
 printf '%s\n' '关闭终端后服务继续运行。日常请用浏览器收藏的网址打开。'
 
-if [ -n "$named" ] && [ "$mode" != keep ] && { [ "$entry" != "$previous_mode" ] || [ "$previous_port" != "$port" ] || [ "$host" != "$previous_host" ] || [ "$previous_https" != "$https_port" ]; }; then
+if [ -n "$named" ] && { [ "$entry" != "$previous_mode" ] || [ "$host" != "$previous_host" ] || [ "$previous_https" != "$https_port" ] ||
+    { [ "$previous_port" != "$port" ] && [ "$entry" != domain ] && [ "$entry" != funnel ]; }; }; then
     printf '%s\n' '若订阅也使用旧入口，请同步更新客户端中的域名或端口，保留原订阅路径。'
+fi
+if [ "$entry" = domain ]; then printf '%s\n' '使用 nh --proxy 查看适配此域名和端口的 Nginx、Caddy 与宝塔配置。'; fi
+if [ "$entry" = tls ] && [ "$expected_version" = "$version" ]; then
+    printf '%s\n' '选 e 管理证书和查看到期时间，nh --cert check 可立即检查。'
+    nodehub_compose exec -T nodehub /nodehub -cert-action status || :
 fi
 if [ "$mode" != funnel ]; then
     report_entry "$entry"

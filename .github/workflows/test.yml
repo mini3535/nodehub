@@ -28,6 +28,12 @@ jobs:
         working-directory: web
       - run: python3 scripts/check-online.py -v
       - run: go mod verify && go vet ./... && go test -race -count=1 ./...
+      - name: Validate certificate issuance and renewal with a local CA
+        run: |
+          version=v2.10.3
+          GOBIN="$RUNNER_TEMP" go install "github.com/letsencrypt/pebble/v2/cmd/pebble@$version"
+          export PEBBLE_ROOT="$(go env GOMODCACHE)/github.com/letsencrypt/pebble/v2@$version"
+          NODEHUB_PEBBLE="$RUNNER_TEMP/pebble" go test -race -count=1 -run '^TestPebble$' .
       - run: go build -trimpath -o bin/nodehub .
       - run: npx playwright install --with-deps --only-shell chromium && npm run test:browser
         env:

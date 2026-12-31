@@ -59,3 +59,15 @@ go run ./scripts/loadcheck -bin ./bin/nodehub -idle 5m
 GitHub Actions 在主分支测试通过后更新 Pages。手动运行 `build-and-test` 会额外生成并检查发行包，归档可从该次运行的 `release-files` 下载。推送与程序版本匹配的 `v主版本.次版本.修订号` 标签会在测试通过后将同两份镜像发布到 GHCR。只给镜像发布任务授予包写入权限。发行前核对 `SHA256SUMS`，再将本次标签构建的完整文件集上传到对应的 GitHub Release。
 
 修改依赖时更新锁文件和 `THIRD_PARTY_NOTICES.txt`。提交前补充字段校验、数据迁移或回退的测试，核对兼容性说明。不要把未实测的客户端或系统标记为通过。
+
+## 本地验证 ACME
+
+普通 `go test ./...` 不连接公网证书机构。已构建网页后，可在测试机启动临时 Pebble，使用回环地址的 TCP 9080、9443、14000、15000 和临时 DNS 端口。无需真实域名或云账号。测试完成后进程退出。
+
+```sh
+version=v2.10.3
+work=$(mktemp -d)
+GOBIN="$work" go install "github.com/letsencrypt/pebble/v2/cmd/pebble@$version"
+export PEBBLE_ROOT="$(go env GOMODCACHE)/github.com/letsencrypt/pebble/v2@$version"
+NODEHUB_PEBBLE="$work/pebble" go test -race -count=1 -run '^TestPebble$' .
+```

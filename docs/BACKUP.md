@@ -19,6 +19,10 @@ sudo install -m 0600 -o "$(id -u)" /var/lib/nodehub/master.key "$HOME/nodehub-ke
 
 密钥和数据库同时泄露会暴露节点凭据。密钥遗失则无法解密。不要在实例运行时只复制 `nodehub.db`，最近写入的数据可能仍在 WAL 文件中。
 
+## 单独保管证书与部署文件
+
+网页下载的数据库备份不包含证书、DNS 凭据和部署文件。迁移前另行加密备份原项目目录中的 `.env`、Compose 清单、`.nodehub-tls.*`、`.nodehub-last-entry` 和对应备份目录。自动 HTTPS 的 ACME 账户、证书私钥、续期状态和可选通知网址存放于数据卷的 `/data/https/`。如要保留这些内容，请在服务停止时受限复制，并在新实例首次启动前恢复原权限。不要让新旧两个实例同时为同一域名申请证书。
+
 ## 先在隔离环境验证
 
 使用同版本的程序。下例中 `backup.db` 是从管理页下载的副本，`./restored` 必须尚不存在。原目录和备份都不会被覆盖。
@@ -38,14 +42,14 @@ sudo install -m 0600 -o "$(id -u)" /var/lib/nodehub/master.key "$HOME/nodehub-ke
 
 先暂停对外下载。直接运行时沿用上面的 `-data` 和 `-key-file`，修改为原端口即可。systemd 可将已验证的库和密钥安装到新状态目录，确保实际服务账号可读写数据库文件和目录。保留原目录，确认可用后再处理旧副本。
 
-Compose 可让镜像在宿主机受限目录中创建新库。下例使用离线镜像名 `nodehub:0.1.12`。使用在线镜像的实例请将其替换为 `ghcr.io/mini3535/nodehub:0.1.12`。以下示例假设使用未修改的镜像用户 `10001:10001`，对 rootless 环境按实际 UID 映射调整。请在独立的恢复目录中使用，先把备份和密钥复制为 `backup.db`、`master.key` 并限制读取权限。
+Compose 可让镜像在宿主机受限目录中创建新库。下例使用离线镜像名 `nodehub:0.1.13`。使用在线镜像的实例请将其替换为 `ghcr.io/mini3535/nodehub:0.1.13`。以下示例假设使用未修改的镜像用户 `10001:10001`，对 rootless 环境按实际 UID 映射调整。请在独立的恢复目录中使用，先把备份和密钥复制为 `backup.db`、`master.key` 并限制读取权限。
 
 ```sh
 mkdir -m 700 recovery
 sudo install -m 0600 -o 10001 -g 10001 backup.db recovery/backup.db
 sudo install -m 0600 -o 10001 -g 10001 master.key recovery/master.key
 sudo chown 10001:10001 recovery
-docker run --rm --network none -v "$PWD/recovery:/restore" nodehub:0.1.12 \
+docker run --rm --network none -v "$PWD/recovery:/restore" nodehub:0.1.13 \
   -restore /restore/backup.db -key-file /restore/master.key -data /restore/new
 sudo install -m 0600 -o 10001 -g 10001 recovery/master.key recovery/new/master.key
 ```
@@ -58,7 +62,7 @@ sudo install -m 0600 -o 10001 -g 10001 recovery/master.key recovery/new/master.k
 
 从 v0.1.0 升到 v0.1.1 可沿用原数据目录和密钥。新程序会保留旧快照、链接和撤销记录。旧程序无法处理新增的协议和输出格式。需要回到 v0.1.0 时，请使用升级前的备份并重新核对授权，避免用旧程序直接写入已升级的数据库。
 
-v0.1.12 可沿用 v0.1.11 的数据卷和主密钥，数据格式保持不变。探针采样表和用户、链路相关字段自 v0.1.8 起加入。需要降级时，请使用升级前的备份和旧版程序，在独立目录恢复后核对授权。参见[原目录升级步骤](DEPLOY.md#升级现有部署)。
+v0.1.13 可沿用 v0.1.12 的数据卷和主密钥，数据格式保持不变。探针采样表和用户、链路相关字段自 v0.1.8 起加入。需要降级时，请使用升级前的备份和旧版程序，在独立目录恢复后核对授权。参见[原目录升级步骤](DEPLOY.md#升级现有部署)。
 
 ## 部署配置和证书
 

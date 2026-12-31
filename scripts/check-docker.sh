@@ -14,7 +14,9 @@ offline_dir="$work/offline-project"
 mkdir -p "$offline_dir"
 manifest="$offline_dir/compose.yaml"
 caddy_pid=
+acme_container=
 nodehub_cleanup() {
+    if [ -n "$acme_container" ]; then docker rm -f "$acme_container" >/dev/null || true; fi
     if [ -n "$caddy_pid" ]; then kill "$caddy_pid" 2>/dev/null || true; wait "$caddy_pid" 2>/dev/null || true; fi
     if [ -f "$work/probe.yaml" ]; then docker compose -p nh-probe-test -f "$work/probe.yaml" down || true; fi
     if [ -f "$manifest" ]; then docker compose -f "$manifest" down --volumes || true; fi
@@ -31,6 +33,34 @@ for arch in arm64 amd64; do
     tar -xOzf "nodehub-v$version-linux-$arch.tar.gz" "nodehub-v$version-linux-$arch/nodehub" | cmp - "$work/app-$arch"
     if [ "$arch" = arm64 ]; then docker image rm "$image"; fi
 done
+# Use no network or real provider account. The unprivileged service must be
+# able to read the staged file, fail closed and remain manageable after a
+# failed first issuance. No test volume is shared with another instance.
+dns_dir="$work/test-dns"
+mkdir -m 700 "$dns_dir"
+printf '%s\n' 'API_TOKEN=private-dns-test-fixture' > "$dns_dir/dns.env"
+chmod 600 "$dns_dir/dns.env"
+docker run --rm --network none --read-only --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
+    --mount "type=bind,src=$dns_dir,dst=/tls" "$image" -prepare-dns cloudflare
+test "$(sudo stat -c '%a:%u:%g' "$dns_dir/dns.env")" = 400:10001:10001
+docker run --rm --network none --read-only --cap-drop ALL --mount "type=bind,src=$dns_dir,dst=/tls,readonly" "$image" -check-dns cloudflare
+acme_container=$(docker run -d --network none --read-only --cap-drop ALL --tmpfs /data:uid=10001,gid=10001,mode=700 \
+    --mount "type=bind,src=$dns_dir,dst=/tls,readonly" -e TLS_HOSTNAME=panel.example.test -e ACME_METHOD=cloudflare \
+    -e ACME_EMAIL=owner@example.org "$image")
+for attempt in $(seq 1 25); do
+    docker logs "$acme_container" > "$work/acme.log" 2>&1
+    if grep -q 'DNS-01 失败' "$work/acme.log"; then break; fi
+    sleep 1
+done
+grep -q 'DNS-01 失败' "$work/acme.log"
+if grep -q 'private-dns-test-fixture' "$work/acme.log"; then exit 1; fi
+if docker exec "$acme_container" /nodehub -healthcheck; then exit 1; fi
+docker exec "$acme_container" /nodehub -cert-action pause
+if docker exec "$acme_container" /nodehub -cert-action check; then exit 1; fi
+docker exec "$acme_container" /nodehub -cert-action resume
+docker rm -f "$acme_container" >/dev/null
+acme_container=
+printf '%s\n' 'DNS file permissions, isolated issuance failure, health and certificate controls passed.'
 unzip -q "nodehub-v$version-docker.zip" -d "$work"
 install_output="$work/install.log"
 nodehub_http() { curl --noproxy '*' --fail --silent --show-error --max-time 10 "$@"; }
@@ -105,7 +135,10 @@ set -e
 test "$failed_rc" = 2
 grep -q 'HTTPS 网站尚未就绪' "$install_output"
 grep -q 'c → 1' "$install_output"
-nodehub_install --reconfigure --direct "$host_ip" --port 18787 --confirm-ip
+nodehub_install --proxy
+grep -Fq 'listen 4856 ssl;' "$install_output"
+grep -Fq 'reverse_proxy 127.0.0.1:18787' "$install_output"
+nodehub_install --restore-entry --confirm-ip
 test "$(docker inspect -f '{{.Image}}' "$(docker compose -f "$manifest" ps -q nodehub)")" = "$before_id"
 grep -Fq "http://$host_ip:18787/" "$install_output"
 origin="http://$host_ip:18787"
@@ -183,6 +216,20 @@ nodehub_http "$origin/api/session" | jq -e '.initialized' >/dev/null
 # Reload renewed certificates through a new private directory and keep the data.
 openssl x509 -req -in "$work/native-tls/server.csr" -CA "$work/native-tls/ca.crt" -CAkey "$work/native-tls/ca.key" \
     -CAcreateserial -days 2 -copy_extensions copy -out "$work/native-tls/renewed.crt" 2>/dev/null
+# Verify a mounted replacement without rebuilding or restarting the application.
+container_before=$(offline_compose ps -q nodehub)
+tls_path=$(sed -n 's/^NODEHUB_TLS_DIR=//p' "$offline_dir/.env")
+nodehub_install --cert status
+grep -q '热加载已开启' "$install_output"
+sudo install -m 400 -o 10001 -g 10001 "$work/native-tls/renewed.crt" "$offline_dir/$tls_path/update.pem"
+sudo mv "$offline_dir/$tls_path/update.pem" "$offline_dir/$tls_path/cert.pem"
+nodehub_install --cert check
+for attempt in $(seq 1 15); do
+    if openssl s_client -connect 127.0.0.1:18444 -servername panel.example.org </dev/null 2>/dev/null | openssl x509 -outform PEM > "$work/native-tls/served.pem" && cmp -s "$work/native-tls/served.pem" "$work/native-tls/renewed.crt"; then break; fi
+    sleep 1
+done
+cmp "$work/native-tls/served.pem" "$work/native-tls/renewed.crt"
+test "$(offline_compose ps -q nodehub)" = "$container_before"
 nodehub_install --reconfigure --tls-cert "$work/native-tls/renewed.crt" --tls-key "$work/native-tls/server.key"
 nodehub_install --reconfigure --port 18445
 origin=https://panel.example.org:18445

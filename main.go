@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"flag"
@@ -38,6 +39,9 @@ func run() error {
 	tlsCert := flag.String("tls-cert", env("TLS_CERT_FILE", ""), "独立 HTTPS 的 PEM 完整证书链")
 	tlsKey := flag.String("tls-key", env("TLS_KEY_FILE", ""), "独立 HTTPS 的 PEM 私钥")
 	tlsName := flag.String("tls-name", env("TLS_HOSTNAME", ""), "独立 HTTPS 证书对应的域名或 IP")
+	certAction := flag.String("cert-action", "", "查看证书或请求检查、续期、暂停和告警配置")
+	prepareDNSFile := flag.String("prepare-dns", "", "安装器专用，检查 DNS 凭据并限制权限")
+	checkDNSFile := flag.String("check-dns", "", "安装器专用，以服务用户检查挂载的 DNS 凭据")
 	checkTLS := flag.Bool("check-tls", false, "检查证书、私钥、访问地址和有效期后退出")
 	prepareTLS := flag.Bool("prepare-tls", false, "安装器专用，校验证书并设置容器服务用户权限")
 	setup := flag.Bool("setup-key", envBool("REQUIRE_SETUP_KEY", false), "首次设置时要求输入数据目录中的 setup.key。监听非回环地址时强制启用")
@@ -84,11 +88,25 @@ func run() error {
 	if err != nil || port == "" {
 		return errors.New("请使用 host:port 或端口号")
 	}
-	serverTLS, clientTLS, err := loadServerTLS(*tlsCert, *tlsKey, *tlsName)
-	if err != nil {
+	if *prepareDNSFile != "" {
+		return prepareDNS(*prepareDNSFile)
+	}
+	if *checkDNSFile != "" {
+		_, err := dnsProvider(*checkDNSFile, "/tls/dns.env")
 		return err
 	}
+	method := env("ACME_METHOD", "")
+	if method != "" && (*tlsCert != "" || *tlsKey != "" || *tlsName == "" || *demo || *checkTLS || *prepareTLS) {
+		return errors.New("自动 HTTPS 需要域名，不能混用自备证书或演示模式")
+	}
+	if method == "" && (*tlsCert != "" || *tlsKey != "" || *tlsName != "") && (*tlsCert == "" || *tlsKey == "" || *tlsName == "") {
+		return errors.New("独立 HTTPS 需要证书、私钥和访问地址")
+	}
 	if *checkTLS || *prepareTLS {
+		serverTLS, _, err := loadServerTLS(*tlsCert, *tlsKey, *tlsName)
+		if err != nil {
+			return err
+		}
 		if serverTLS == nil {
 			return errors.New("请指定证书、私钥和访问地址")
 		}
@@ -100,19 +118,55 @@ func run() error {
 		fmt.Println("HTTPS 证书、私钥、访问地址和有效期检查通过")
 		return nil
 	}
-	if serverTLS != nil {
-		*secure = true
+	localHost := host
+	if host == "" || host == "0.0.0.0" {
+		localHost = "127.0.0.1"
+	} else if host == "::" {
+		localHost = "::1"
+	}
+	m := &certificateManager{host: *tlsName, method: method, email: env("ACME_EMAIL", ""), dnsFile: "/tls/dns.env", certFile: *tlsCert, keyFile: *tlsKey, addr: net.JoinHostPort(localHost, port)}
+	kind := "manual"
+	if method != "" {
+		kind = "automatic"
+	}
+	m.dir = filepath.Join(*dataDir, "https", fmt.Sprintf("%x", sha256.Sum256([]byte(kind+":"+m.host))))
+	if *certAction != "" {
+		if m.host == "" {
+			return errors.New("请先配置独立 HTTPS")
+		}
+		return m.command(*certAction)
 	}
 	if *health {
-		if host == "" || host == "0.0.0.0" {
-			host = "127.0.0.1"
-		} else if host == "::" {
-			host = "::1"
-		}
-		if !panel.IsLocal(host) {
+		if !panel.IsLocal(localHost) {
 			return errors.New("健康检查仅支持本机回环地址")
 		}
-		return checkLocalHealth(net.JoinHostPort(host, port), clientTLS)
+		var clientTLS *tls.Config
+		if m.host != "" {
+			leaf, err := m.current()
+			if err == nil {
+				clientTLS = pinnedClient(m.host, leaf)
+			} else if method == "" {
+				// Preserve the standalone CLI health check when the caller
+				// supplies the two PEM files but no data directory.
+				_, clientTLS, err = loadServerTLS(*tlsCert, *tlsKey, *tlsName)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return checkLocalHealth(m.addr, clientTLS)
+	}
+	var serverTLS *tls.Config
+	if m.host != "" {
+		*secure = true
+		if *demo {
+			tmp, err := os.MkdirTemp("", "nodehub-tls-")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(tmp)
+			m.dir = tmp
+		}
 	}
 	if *demo && !panel.IsLocal(host) {
 		return errors.New("演示模式仅允许本机地址")
@@ -128,6 +182,13 @@ func run() error {
 		return err
 	}
 	defer store.Close()
+	// Only the owner of the data directory may change the active pin.
+	if m.host != "" {
+		if err := m.start(); err != nil {
+			return err
+		}
+		serverTLS = m.serverTLS()
+	}
 	site, err := panel.NewSite(store, embeddedWeb())
 	if err != nil {
 		return err
@@ -142,6 +203,7 @@ func run() error {
 	scheme := "http"
 	if serverTLS != nil {
 		scheme = "https"
+		m.addr = net.JoinHostPort(localHost, strconv.Itoa(ln.Addr().(*net.TCPAddr).Port))
 		ln = tls.NewListener(ln, serverTLS)
 	}
 	log.Printf("NodeHub v%s · %s://%s", panel.Version, scheme, ln.Addr())
@@ -155,6 +217,9 @@ func run() error {
 	}
 	errs := make(chan error, 1)
 	go func() { errs <- srv.Serve(ln) }()
+	if serverTLS != nil {
+		go m.run(ctx)
+	}
 	select {
 	case err = <-errs:
 		if !errors.Is(err, http.ErrServerClosed) {

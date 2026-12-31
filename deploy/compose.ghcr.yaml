@@ -1,7 +1,7 @@
 name: nodehub
 services:
   nodehub:
-    image: ghcr.io/mini3535/nodehub:0.1.12
+    image: ghcr.io/mini3535/nodehub:0.1.13
     restart: unless-stopped
     ports:
       - target: 8787
@@ -18,6 +18,8 @@ services:
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
       TLS_CERT_FILE: "${TLS_CERT_FILE:-}"
       TLS_KEY_FILE: "${TLS_KEY_FILE:-}"
+      ACME_METHOD: "${ACME_METHOD:-}"
+      ACME_EMAIL: "${ACME_EMAIL:-}"
       TLS_HOSTNAME: "${TLS_HOSTNAME:-}"
     read_only: true
     tmpfs:

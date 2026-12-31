@@ -18,6 +18,8 @@ FUNNEL = ['--funnel', '--confirm-funnel']
 
 def release_manifest(version):
     text = COMPOSE.read_text().replace('nodehub:'+VERSION, 'nodehub:'+version)
+    if tuple(map(int,version.split('.'))) < (0,1,13):
+        text = ''.join(line for line in text.splitlines(keepends=True) if not line.lstrip().startswith(('ACME_EMAIL:', 'ACME_METHOD:')))
     if tuple(map(int,version.split('.'))) < (0,1,12):
         text = text.replace('      - type: bind\n        source: "${NODEHUB_TLS_DIR:-./tls}"\n        target: /tls\n        read_only: true\n', '')
         text = ''.join(line for line in text.splitlines(keepends=True) if not line.lstrip().startswith(('TLS_CERT_FILE:', 'TLS_KEY_FILE:', 'TLS_HOSTNAME:')))
@@ -46,6 +48,7 @@ case "$*" in
     'context inspect'*) echo unix:///var/run/docker.sock ;;
     *Server.Os*) echo linux/arm64 ;;
     *Server.Version*) echo 29.0 ;;
+    'ps --no-trunc --format {{.Image}}') echo "$PROXY_IMAGES" ;;
     'ps --no-trunc --format'*) echo "$DOCKER_PORTS" ;;
     'exec '*-version) echo NodeHub "$V" ;;
     'ps '*volume=*) echo "$USERS" ;;
@@ -60,6 +63,9 @@ case "$*" in
     'inspect '*PortBindings*) echo "${BINDING:-127.0.0.1:8969}" ;;
     'inspect '*COOKIE_SECURE*) echo COOKIE_SECURE="${LIVE_SECURE:-true}" ;;
     'inspect '*) echo "nodehub ${IMAGE_REF:-ghcr.io/mini3535/nodehub:0.1.2} $MOUNT" ;;
+    'run --rm '*'-prepare-dns '*) exit "${DNS_RC:-0}" ;;
+    'run --rm '*'-check-dns '*) exit "${DNS_READ_RC:-0}" ;;
+    *' -cert-action '*) echo '证书管理' ;;
     'run --rm '*'-tls-name '*) exit "${TLS_CHECK_RC:-0}" ;;
     'load -i '*) test -s "$3"; exit "${LOAD_RC:-0}" ;;
     'image inspect '*'.Id}}'*) echo "${LOCAL_IMAGE_ID:-sha256:installed}" ;;
@@ -587,6 +593,232 @@ esac
 
 
 
+    def automatic(self, method='http', host='panel.example.org:18443'):
+        args = ['--tls', host, '--acme', method, '--email', 'owner+panel@example.org', '--accept-terms']
+        if method not in ('http', 'tls'):
+            path = self.root / 'dns.secret'
+            path.write_text('API_TOKEN=test-fixture\n' if method == 'cloudflare' else 'ACCESS_KEY_ID=fixture\nACCESS_KEY_SECRET=test-fixture\n')
+            path.chmod(0o600)
+            args.extend(['--dns-file', str(path)])
+        return args
+
+    def test_auto_http_install_upgrade(self):
+        env = self.deployment()
+        output = self.install('--upgrade', *self.automatic())
+        self.assertIn('https://panel.example.org:18443/', output)
+        original = env.read_bytes()
+        for key in ['ACME_EMAIL=owner+panel@example.org','ACME_METHOD=http','COOKIE_SECURE=true','TLS_HOSTNAME=panel.example.org']:
+            self.assertIn(key, env.read_text())
+        self.assertNotIn('TLS_KEY_FILE',env.read_text())
+        self.env.update(BINDING='0.0.0.0:18443',LIVE_SECURE='true',LISTEN='80 18443')
+        self.install('--upgrade')
+        self.assertEqual(env.read_bytes(), original)
+        manifest=env.parent/'compose.yaml'
+        self.assertEqual(manifest.read_text().count('0.0.0.0:80:9080'),1)
+        self.install('--reconfigure','--port','19443')
+        self.assertIn('NODEHUB_HTTPS_PORT=19443',env.read_text())
+        self.assertIn('ACME_METHOD=http',env.read_text())
+        self.env.update(BINDING='0.0.0.0:19443',LISTEN='80 19443')
+        self.install('--reconfigure','--local')
+        self.assertNotIn('ACME_',env.read_text())
+        self.assertEqual(manifest.read_bytes(),COMPOSE.read_bytes())
+
+    def test_auto_tls_shared_or_separate(self):
+        env=self.deployment();manifest=env.parent/'compose.yaml'
+        self.install('--reconfigure',*self.automatic('tls','panel.example.org'),LISTEN='80')
+        self.assertIn('NODEHUB_PORT=443',env.read_text())
+        self.assertEqual(manifest.read_bytes(),COMPOSE.read_bytes())
+        self.env.update(BINDING='0.0.0.0:443',LIVE_SECURE='true',LISTEN='80 443')
+        self.install('--reconfigure','--port','18443')
+        self.assertEqual(manifest.read_text().count('0.0.0.0:443:9443'),1)
+        self.env.update(BINDING='0.0.0.0:18443',LISTEN='80 443 18443')
+        self.install('--reconfigure','--port','443')
+        self.assertEqual(manifest.read_bytes(),COMPOSE.read_bytes())
+
+    def test_auto_conflicts_and_legacy_version(self):
+        env=self.deployment();before=env.read_bytes()
+        for method in ['http','tls']:
+            out=self.install('--reconfigure',*self.automatic(method),LISTEN='80 443',rc=1)
+            self.assertIn('已被占用',out)
+        self.install('--reconfigure',*self.automatic('http','panel.example.org:80'),rc=1)
+        self.install('--reconfigure',*self.automatic('http','192.0.2.24'),rc=1)
+        self.install('--reconfigure',*self.automatic('http','test.local'),rc=1)
+        self.install('--reconfigure',*self.automatic(),V='0.1.12',rc=1)
+        for args in [self.automatic()[:-1],self.automatic()+self.tls_files(),self.automatic('cloudflare')[:-2],self.automatic('bad'),self.automatic()+['--dns-file',str(env)],['--local','--accept-terms'], ['--tls','panel.example.org','--email','a@b.c']]:
+            self.install('--reconfigure',*args,rc=1)
+        self.assertEqual(env.read_bytes(),before)
+        self.assertNotIn(' up -d',(self.root/'docker.trace').read_text())
+
+    def test_port_only_menu_preserves_certificate(self):
+        env = self.deployment()
+        self.install('--reconfigure',*self.automatic('tls'))
+        self.env.update(BINDING='0.0.0.0:18443',LIVE_SECURE='true',LISTEN='443 18443 18444')
+        out=self.install(answers='a\n18444\n19443')
+        self.assertIn('只改端口',out)
+        self.assertIn('18444 已被占用',out)
+        self.assertNotIn('证书联系邮箱',out)
+        self.assertIn('NODEHUB_PORT=19443',env.read_text())
+        self.assertIn('ACME_METHOD=tls',env.read_text())
+        self.assertIn('0.0.0.0:443:9443',(env.parent/'compose.yaml').read_text())
+
+    def test_upgrade_previous_tls_manifest(self):
+        env = self.deployment();manifest=env.parent/'compose.yaml'
+        self.install('--reconfigure','--tls','panel.example.org:18443',*self.tls_files())
+        manifest.write_text(release_manifest('0.1.12'))
+        before=env.read_bytes()
+        self.env.update(BINDING='0.0.0.0:18443',LIVE_SECURE='true',IMAGE_REF='ghcr.io/mini3535/nodehub:0.1.12')
+        self.install('--upgrade')
+        self.assertEqual(manifest.read_bytes(),COMPOSE.read_bytes())
+        self.assertEqual(env.read_bytes(),before)
+
+    def test_auto_dns_privacy_and_upgrade(self):
+        env=self.deployment();before=env.read_bytes()
+        self.install('--reconfigure',*self.automatic('cloudflare'),DNS_RC='1',rc=1)
+        self.assertFalse(list(env.parent.glob('.nodehub-tls.*')))
+        self.assertEqual(env.read_bytes(),before)
+        for provider in ['cloudflare','alidns','tencentcloud','huaweicloud']:
+            output=self.install('--reconfigure',*self.automatic(provider),LISTEN='80 443')
+            self.env.update(BINDING='0.0.0.0:18443',LIVE_SECURE='true')
+            self.assertNotIn('test-fixture',output+env.read_text()+(self.root/'docker.trace').read_text())
+            self.assertIn('ACME_METHOD='+provider,env.read_text())
+            private=env.parent/env.read_text().split('NODEHUB_TLS_DIR=')[1].splitlines()[0]/'dns.env'
+            self.assertIn('test-fixture',private.read_text())
+            self.assertEqual(private.stat().st_mode & 0o077,0)
+            self.assertEqual((env.parent/'compose.yaml').read_bytes(),COMPOSE.read_bytes())
+        snapshot=env.read_bytes()
+        self.install('--upgrade',LISTEN='80 443')
+        self.assertEqual(env.read_bytes(),snapshot)
+        for action in ['status','check','force','pause','resume']:
+            self.install('--cert',action)
+            self.assertIn('-cert-action '+action,(self.root/'docker.trace').read_text())
+        self.assertIn('续期日志',self.install(answers='e\n2'))
+
+    def test_auto_offline_dns_menu(self):
+        script=self.offline();secret=self.automatic('cloudflare')[-1]
+        out=self.install(script=script,answers='3\npanel.example.org\n1\n1\n2\n3\n1\n'+secret+'\nadmin@example.org\nyes\n18443\n19443',LISTEN='80 443 18443')
+        self.assertIn('[18444]',out)
+        self.assertIn('https://panel.example.org:19443/',out)
+        self.assertIn('ACME_METHOD=cloudflare',(self.root/'nodehub/.env').read_text())
+        self.assertNotIn(' pull',(self.root/'docker.trace').read_text())
+
+    def test_hidden_dns_input(self):
+        env = self.deployment()
+        answers = 'c\n3\npanel.example.org:18443\n1\n3\n2\n\nadmin@example.org\nyes\n'
+        out = self.install(answers=answers + 'test-identity\ntest-credential', LISTEN='80 443')
+        self.assertIn('不回显', out)
+        trace = (self.root/'docker.trace').read_text()
+        self.assertIn('-check-dns alidns', trace)
+        for value in ('test-identity','test-credential'):
+            self.assertNotIn(value, out + trace + env.read_text())
+        self.assertEqual(next(env.parent.glob('.nodehub-tls.*/dns.env')).read_text(),
+                         'ACCESS_KEY_ID=test-identity\nACCESS_KEY_SECRET=test-credential\n')
+        self.env.update(BINDING='0.0.0.0:18443', LIVE_SECURE='true')
+        snapshot = env.read_bytes()
+        self.install('--upgrade', DNS_READ_RC='1', rc=1)
+        self.assertEqual(snapshot, env.read_bytes())
+
+    def test_dns_file_and_cancel(self):
+        args = self.automatic('cloudflare')
+        Path(args[-1]).chmod(0o644)
+        self.assertIn('chmod 600', self.install(*args, rc=1))
+        answers = '3\npanel.example.org:18443\n1\n3\n1\n\nadmin@example.org\nyes\n'
+        self.assertIn('已取消', self.install(answers=answers, rc=1))
+        self.assertFalse(list(self.root.glob('.nodehub-tls.*')))
+        self.assertFalse((self.root/'.env').exists())
+
+    def test_auto_first_failure_recovery(self):
+        out = self.install(*self.automatic(), HEALTH_RC='1', rc=1)
+        self.assertIn('首次签发尚未完成', out)
+        self.assertIn('nh --cert logs', out)
+        self.assertTrue((self.root/'.local/bin/nh').is_file())
+        self.assertIn('ACME_METHOD=http', (self.root/'.env').read_text())
+        self.assertNotIn('在浏览器打开', out)
+
+    def test_http_port_change_confirmation_and_restore_after_upgrade(self):
+        env = self.deployment()
+        self.install('--reconfigure','--direct','192.0.2.10:18443','--confirm-ip')
+        self.env.update(BINDING='0.0.0.0:18443',LIVE_SECURE='false')
+        snapshot = env.read_bytes()
+        self.assertIn('--confirm-ip', self.install('--reconfigure','--port','18444',rc=1))
+        self.assertEqual(snapshot,env.read_bytes())
+        out = self.install('--reconfigure','--port','18444','--confirm-ip')
+        self.assertIn('保留原订阅路径',out)
+        self.env.update(BINDING='0.0.0.0:18444')
+        # Changing only the order of settings must not replace the restore point.
+        env.write_text('# comment\n' + ''.join(reversed(env.read_text().splitlines(keepends=True))))
+        self.install('--upgrade')
+        self.install('--restore-entry','--confirm-ip')
+        self.assertIn('NODEHUB_PORT=18443', env.read_text())
+
+    def test_auto_offline_http_menu(self):
+        script=self.offline()
+        out=self.install(script=script,answers='3\npanel.example.org\n\n\nowner@example.org\nyes\n')
+        self.assertIn('https://panel.example.org/',out)
+        self.assertIn('0.0.0.0:80:9080',(self.root/'nodehub/compose.yaml').read_text())
+
+    def test_auto_rollback_and_restore(self):
+        env=self.deployment();manifest=env.parent/'compose.yaml'
+        self.install('--reconfigure','--domain','panel.example.org:8443')
+        saved=env.read_bytes()
+        self.install('--reconfigure',*self.automatic('tls'),HEALTH_RC='1',rc=1)
+        self.assertEqual(saved,env.read_bytes())
+        self.assertEqual(manifest.read_bytes(),COMPOSE.read_bytes())
+        self.install('--reconfigure',*self.automatic('tls'))
+        self.env.update(BINDING='0.0.0.0:18443',LIVE_SECURE='true')
+        previous=env.read_bytes()
+        self.install('--restore-entry',LISTEN='8969',rc=1)
+        self.assertEqual(previous,env.read_bytes())
+        self.install('--restore-entry')
+        self.assertEqual(saved,env.read_bytes())
+        self.assertEqual(manifest.read_bytes(),COMPOSE.read_bytes())
+        self.env.update(BINDING='127.0.0.1:8969')
+        self.install(answers='v\nyes')
+        self.assertEqual(previous,env.read_bytes())
+        self.assertIn('0.0.0.0:443:9443',manifest.read_text())
+        self.assertNotIn(' pull',(self.root/'docker.trace').read_text())
+
+    def test_restore_entry_protection(self):
+        env=self.deployment()
+        self.install('--restore-entry',rc=1)
+        self.install('--reconfigure','--local')
+        self.env.update(BINDING='127.0.0.1:8969',LIVE_SECURE='false')
+        self.install('--reconfigure',*self.automatic())
+        self.env.update(BINDING='0.0.0.0:18443',LIVE_SECURE='true')
+        marker=env.parent/'.nodehub-last-entry'
+        stored=env.parent/marker.read_text().split()[0]/'.env'
+        stored.write_text('NODEHUB_PORT=22\n')
+        self.assertIn('备份已变更',self.install('--restore-entry',rc=1))
+        marker.write_text('../outside other\n')
+        self.assertIn('目录无效',self.install('--restore-entry',rc=1))
+        self.assertIn('ACME_METHOD=http',env.read_text())
+
+    def test_proxy_guide_and_recommendation(self):
+        env=self.deployment()
+        out=self.install(answers='c\n\npanel.example.org:8443\n8969',PROXY_IMAGES='library/nginx:alpine',LISTEN='80 443')
+        self.assertIn('推荐选 2',out)
+        snapshot=env.read_bytes()
+        for out in (self.install('--proxy'), self.install(answers='p')):
+            for label in ['listen 8443 ssl','proxy_set_header Host $http_host','https://panel.example.org:8443 {','reverse_proxy 127.0.0.1:8969','宝塔','http://nodehub:8787']:
+                self.assertIn(label,out)
+        self.assertEqual(snapshot,env.read_bytes())
+
+    def test_secure_local_default_and_lan(self):
+        out=self.install(answers='3\nexample.org\n0\n1\n\n')
+        self.assertIn('127.0.0.1:8787',out)
+        self.assertIn('NODEHUB_BIND=127.0.0.1',(self.root/'.env').read_text())
+        env=self.deployment()
+        out=self.install(answers='c\n1\nlan\n192.0.2.9\n8969\nyes')
+        self.assertIn('NODEHUB_BIND=192.0.2.9',env.read_text())
+        self.env.update(BINDING='192.0.2.9:8969',LIVE_SECURE='false')
+        self.assertIn('http://192.0.2.9:8969/',self.install('--status'))
+        self.install('--reconfigure','--local','--bind','0.0.0.0',rc=1)
+        self.install('--reconfigure','--direct','192.0.2.9','--bind','invalid',rc=1)
+
+    def test_ipv4_certificate(self):
+        self.install('--tls','192.0.2.40:18443',*self.tls_files())
+        self.assertIn('TLS_HOSTNAME=192.0.2.40',(self.root/'.env').read_text())
+
+
     def tls_files(self):
         cert,key = self.root/'fullchain.pem',self.root/'private.pem'
         cert.write_text('fixture certificate')
@@ -609,7 +841,7 @@ esac
 
     def test_native_tls_menu_conflict(self):
         files = self.tls_files()
-        out = self.install(answers='3\npanel.example.org\n'+files[1]+'\n'+files[3]+'\n80\n443\n18443',LISTEN='80 443 8787')
+        out = self.install(answers='3\npanel.example.org\n2\n'+files[1]+'\n'+files[3]+'\n80\n443\n18443',LISTEN='80 443 8787')
         self.assertIn('80 已被占用',out)
         self.assertIn('443 已被占用',out)
         self.assertIn('https://panel.example.org:18443/',out)

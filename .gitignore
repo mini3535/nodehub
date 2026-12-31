@@ -28,3 +28,5 @@
 /tls/
 /.nodehub-manager*
 /.nodehub-launcher-backup.*
+/.nodehub-last-entry
+/dns.env
