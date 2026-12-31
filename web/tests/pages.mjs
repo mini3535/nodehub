@@ -3,37 +3,15 @@
 import { launchBrowser } from './launch.mjs'
 import { checkEncodedVLESS } from './vless.mjs'
 import { strict as assert } from 'node:assert'
-import { createServer } from 'node:http'
-import { once } from 'node:events'
+import { servePages } from './serve-pages.mjs'
 import { readFile } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { join } from 'node:path'
 
-const types = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript',
-  '.css': 'text/css',
-  '.svg': 'image/svg+xml',
-  '.gz': 'application/gzip',
-}
-const site = new URL('../dist-pages/', import.meta.url)
 let url = process.env.NODEHUB_PAGES_URL
 let server, browser
 try {
   if (!url) {
-    server = createServer(async (req, res) => {
-      try {
-        const path = new URL(req.url, 'http://localhost').pathname
-        if (!/^\/nodehub\/(?:assets\/)?[a-zA-Z0-9_.-]*$/.test(path) || req.method !== 'GET') throw new Error()
-        const file = path.slice(9) || 'index.html'
-        const content = await readFile(new URL(file, site))
-        res.writeHead(200, { 'content-type': types[extname(file)] || 'text/plain' })
-        res.end(content)
-      } catch {
-        res.writeHead(404).end()
-      }
-    }).listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    url = 'http://127.0.0.1:' + server.address().port + '/nodehub/'
+    ;({ server, url } = await servePages())
   }
   browser = await launchBrowser()
   const context = await browser.newContext({
@@ -92,7 +70,8 @@ try {
     console.error(await page.locator('body').innerText(), errors, requests)
     throw e
   })
-  assert.equal(await button('生成订阅链接').count(), 0)
+  assert.equal(await button('配置文件').getAttribute('aria-pressed'), 'true')
+  assert.equal(await button('订阅链接').getAttribute('aria-pressed'), 'false')
   assert.equal(await button('节点库').count(), 0)
   assert(await button('下载配置').isDisabled())
   await screenshot('desktop')
@@ -164,6 +143,14 @@ try {
       },
     }),
   )
+  await click('订阅链接')
+  await click('复制节点链接')
+  await page.waitForFunction(() => window.__copy)
+  assert.equal(await page.evaluate(() => window.__copy), links)
+  await page.evaluate(() => {
+    window.__copy = ''
+  })
+  await click('配置文件')
   await click('复制配置')
   await page.waitForFunction(() => window.__copy)
   assert.equal(await page.evaluate(() => window.__copy), links)

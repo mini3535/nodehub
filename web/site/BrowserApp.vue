@@ -5,8 +5,10 @@ import { version } from '../package.json'
 import { data, theme, setTheme, promptInfo } from '../src/ui'
 import Convert from '../src/Convert.vue'
 import Feedback from '../src/Feedback.vue'
+import OnlineLink from './OnlineLink.vue'
 
 const repo = 'https://github.com/mini3535/nodehub'
+const panelAddress = ref('')
 const ready = ref(false)
 const failed = ref(false)
 let worker: Worker | undefined
@@ -102,7 +104,11 @@ onUnmounted(() => {
     </nav>
   </header>
   <main class="site-wrap">
-    <Convert v-if="ready" :local="convert" />
+    <Convert v-if="ready" :local="convert">
+      <template #online="settings">
+        <OnlineLink v-bind="settings" v-model="panelAddress" />
+      </template>
+    </Convert>
     <div v-else-if="failed" class="panel engine" role="alert">
       <h1>无法启动本地转换</h1>
       <p>请检查网络并使用支持 WebAssembly 和 gzip 解压的浏览器。也可以下载自托管版。</p>
@@ -113,7 +119,7 @@ onUnmounted(() => {
       正在加载本地转换模块…
     </div>
     <div class="self-host-row">
-      <span>需要长期订阅和节点管理？</span>
+      <span>还没有 NodeHub 面板？</span>
       <a :href="repo + '/releases/latest'" target="_blank" rel="noopener noreferrer">
         获取自托管版
         <ArrowUpRight />

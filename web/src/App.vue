@@ -60,6 +60,7 @@ import {
   authChanges,
   type Session,
 } from './ui'
+import { receiveOnlineDraft } from './receive'
 import Nodes from './Nodes.vue'
 import Convert from './Convert.vue'
 import Library from './Library.vue'
@@ -69,6 +70,7 @@ import Portal from './Portal.vue'
 import DialogHost from './DialogHost.vue'
 import Feedback from './Feedback.vue'
 import { startError } from './ui'
+const { receiving, cancel: stopReceiving } = receiveOnlineDraft()
 const items: { id: Page; icon: any; section?: string; short?: string }[] = [
   { id: 'overview', icon: PanelsTopLeft, section: '常用', short: '工作台' },
   { id: 'convert', icon: ArrowRightLeft, short: '转换' },
@@ -232,11 +234,19 @@ function openSettings() {
 </script>
 <template>
   <Portal v-if="loaded && session.authenticated && session.role === 'member'" />
-  <div v-else-if="!loaded || startError || !session.authenticated || !data.rev" class="gate" role="main">
+  <div
+    v-else-if="!loaded || startError || !session.authenticated || !data.rev || receiving"
+    class="gate"
+    role="main"
+  >
     <div v-if="!loaded || startError || (session.authenticated && !data.rev)" class="gate-status">
       <img src="/mark.svg" alt="" width="58" />
       <h2>{{ startError || '正在打开 NodeHub' }}</h2>
       <button v-if="startError" class="primary" @click="boot">重新连接</button>
+    </div>
+    <div v-else-if="receiving && session.authenticated" class="gate-status" role="status">
+      <h2>正在接收在线转换的节点…</h2>
+      <button class="secondary" @click="stopReceiving">取消接收</button>
     </div>
     <form v-else class="access-card" @submit.prevent="signIn">
       <div class="login-brand">
@@ -248,7 +258,11 @@ function openSettings() {
       <div class="access-fields stack">
         <div>
           <h1>{{ session.initialized ? '欢迎回来' : '创建管理员' }}</h1>
-          <p class="muted">
+          <p v-if="receiving" class="muted">
+            登录管理员账号后接收在线转换的节点，核对后再生成订阅链接。
+            <button type="button" class="flat on" @click="stopReceiving">取消接收</button>
+          </p>
+          <p v-else class="muted">
             {{
               session.initialized
                 ? '管理员使用 admin，订阅用户使用分配的账号。'

@@ -1,7 +1,19 @@
 <script setup lang="ts">
 import ConfigCode from './ConfigCode.vue'
 import { computed, onMounted, ref } from 'vue'
-import { Info, Send, Link2, Copy, Undo2, ShieldCheck, ArrowRight, AlertTriangle } from '@lucide/vue'
+import { renderSVG } from 'uqr'
+import {
+  QrCode,
+  ArrowUpRight,
+  Info,
+  Send,
+  Link2,
+  Copy,
+  Undo2,
+  ShieldCheck,
+  ArrowRight,
+  AlertTriangle,
+} from '@lucide/vue'
 import {
   data,
   byId,
@@ -54,6 +66,16 @@ function localDate(time: number) {
 if (kind === 'renew' && device?.expires && device.expires > Date.now() / 1000)
   expires.value = localDate(device.expires)
 const linkFormat = computed(() => ctx.mode || liveFormat(byId(data.value.subs, device?.subId || id)))
+const showQR = ref(false)
+const qr = computed(() => {
+  if (!showQR.value || kind !== 'link') return ''
+  try {
+    const svg = renderSVG(ctx.text, { ecc: 'M', border: 4, pixelSize: 4 })
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  } catch {
+    return ''
+  }
+})
 const example = `proxy-providers:
   nodehub:
     type: http
@@ -212,6 +234,28 @@ function issue() {
           :value="ctx.text"
         ></textarea>
       </label>
+      <div class="link-tools">
+        <button class="flat on" :aria-expanded="showQR" @click="showQR = !showQR">
+          <QrCode />
+          {{ showQR ? '收起二维码' : '显示二维码' }}
+        </button>
+        <a
+          v-if="linkFormat === 'full'"
+          :href="'clash-verge://install-config?url=' + encodeURIComponent(ctx.text)"
+          rel="noreferrer noopener"
+          referrerpolicy="no-referrer"
+        >
+          导入 Clash Verge Rev
+          <ArrowUpRight />
+        </a>
+      </div>
+      <div v-if="showQR" class="link-qr">
+        <template v-if="qr">
+          <img :src="qr" alt="订阅链接二维码" />
+          <small>用客户端扫码导入。请勿公开二维码或截图。</small>
+        </template>
+        <small v-else role="alert">二维码生成失败，请直接复制订阅链接。</small>
+      </div>
       <small v-if="session.demo">此链接仅用于本机演示，进程退出后失效。示例节点不能用于联网。</small>
       <small v-else-if="!data.publicUrl">当前链接使用面板地址。跨设备访问时，请先确认该地址可达。</small>
       <p v-if="linkFormat === 'full'" class="muted">

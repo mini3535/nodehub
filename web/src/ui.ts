@@ -1,3 +1,4 @@
+import type { OnlineDraft } from './online'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 
 export type Kind = 'vless' | 'vmess' | 'trojan' | 'anytls' | 'ss' | 'socks5' | 'hysteria2' | 'tuic'
@@ -188,9 +189,12 @@ export function browseProtocol(protocol: Kind) {
   nextNodeFilter.value = protocol
   go('nodes')
 }
-export const conversionStart = shallowRef<{ ids: string[]; text: string; delivery: 'file' | 'link' } | null>(
-  null,
-)
+export const conversionStart = shallowRef<
+  | ({ ids: string[]; text: string; delivery: 'file' | 'link' } & Partial<
+      Pick<OnlineDraft, 'client' | 'template'>
+    >)
+  | null
+>(null)
 export function startConversion(ids: string[] = [], text = '', delivery: 'file' | 'link' = 'file') {
   conversionStart.value = { ids: ids.slice(), text, delivery }
   go('convert')

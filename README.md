@@ -2,15 +2,26 @@
 
 把自建节点转换为 Clash Verge Rev、OpenClash 等客户端可用的配置，或为每台设备生成能单独撤销的订阅链接。自托管版还能监控 Linux 主机、编排多跳链路，给家人或团队成员分配各自的订阅。
 
-**v0.1.13** · 中文界面 · 单管理员与独立订阅用户 · Go 单进程 · SQLite · Apache-2.0
+**v0.1.14** · 中文界面 · 单管理员与独立订阅用户 · Go 单进程 · SQLite · Apache-2.0
 
-[在线转换](https://mini3535.github.io/nodehub/) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.13/nodehub-v0.1.13-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
+[在线转换](https://mini3535.github.io/nodehub/#subscribe) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.14/nodehub-v0.1.14-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
 
 | 想要做什么 | 选择 |
 | --- | --- |
 | 把自建节点转成 Clash YAML、sing-box JSON 或通用分享链接 | [打开浏览器版](https://mini3535.github.io/nodehub/)，直接粘贴节点或拖入文件。转换在浏览器内完成，加载后可断网使用，输入内容不上传 |
+| 给 Clash Verge Rev、OpenClash 等生成订阅网址 | [在线生成订阅链接](https://mini3535.github.io/nodehub/#subscribe)，填入自己的 NodeHub 面板地址，确认后到面板生成并复制。需要 v0.1.14 或更新版本 |
 | 保存节点、读取 HTTPS 订阅、签发设备链接或定期更新客户端配置 | 在自己的服务器上运行[完整面板](docs/PANEL.md)。每台设备可单独撤销授权 |
 | 多跳链路、探针监控、用户自助领取订阅 | 登录自托管面板，使用「链式代理」「探针中心」「用户与访问」 |
+
+## 在线生成订阅链接
+
+1. 打开[在线转换](https://mini3535.github.io/nodehub/#subscribe)，粘贴节点或拖入文件。选择 OpenClash / Mihomo、Clash Verge Rev 或其他客户端。
+2. 填写自己控制的 **NodeHub 面板首页**，例如 `https://panel.example.org:18443/`。点击「生成订阅链接」，核对目标地址和有效节点数，确认后打开面板。
+3. 在新页面登录管理员账号，核对节点、设备和有效期，点「生成订阅链接」。复制网址到 OpenClash「配置订阅」，或导入 Clash Verge Rev。手机可点「显示二维码」。
+
+**还没有面板**时，选「配置文件」可离线下载，或点「复制节点链接」直接导入支持该协议的客户端。持续更新的订阅需要一台在线的服务器。[部署面板](#快速开始)后即可使用。直接登录自托管面板也能完成全部转换和签发。
+
+[网页转换示例](docs/images/browser.png) · [面板接收与常见问题](docs/PANEL.md#从在线转换页接收节点)
 
 ## 快速开始
 
@@ -75,7 +86,7 @@ sh ~/nodehub-install.sh
 1. 粘贴节点链接，每行一个，或拖入 Base64、Mihomo YAML 或 sing-box JSON 文件。自托管版还可从节点列表直接点「转换」，或粘贴 HTTPS 订阅地址并点「读取并预览」。
 2. 选择客户端与模板。Clash Verge Rev 和 OpenClash 可使用「手动选择」。路由器已维护本地规则时选「仅节点 Provider」。高级设置可按名称和协议筛选。
 3. 浏览器版自动预览，自托管版点「预览配置」。可以放大查看脱敏结果，出错时展开「解析明细」检查原因。对能匹配原文的错误行，点「定位输入」直接修改。
-4. **临时使用**选「配置文件」复制或下载，节点库保持不变。**持续订阅**请先在系统设置填写设备能访问的 HTTPS 根地址，切换到「订阅链接」，核对名称、设备和有效期，点「生成订阅链接」。生成时会保存节点、发布新订阅并签发设备授权。链接仅显示一次，请复制到对应客户端。同一订阅可用「添加其他设备」继续发放各自的链接。
+4. **临时使用**选「配置文件」复制或下载，节点库保持不变。**持续订阅**时，面板地址可供设备访问就能直接使用。若另设下载域名，请在系统设置填写设备能访问的 HTTPS 根地址。切换到「订阅链接」，核对名称、设备和有效期，点「生成订阅链接」。生成时会保存节点、发布新订阅并签发设备授权。链接仅显示一次，请复制到对应客户端。同一订阅可用「添加其他设备」继续发放各自的链接。
 
 从 Shadowrocket 复制的 VLESS 分享链接可直接粘贴。即使 `vless://` 后看不到 `@` 和端口，也无需手动解码。带 `pbk` 和 `xtls=2` 的链接会保留 REALITY 与 Vision 设置。[查看支持的参数](docs/COMPATIBILITY.md#vless-分享链接)
 
@@ -93,7 +104,7 @@ sh ~/nodehub-install.sh
 
 ## 当前范围
 
-| 功能 | v0.1.13 |
+| 功能 | v0.1.14 |
 | --- | --- |
 | 转换 | Mihomo 完整配置、仅节点 Provider、sing-box JSON、逐行分享链接和通用 Base64 |
 | 节点库 | VLESS、VMess、Trojan、AnyTLS、Shadowsocks、SOCKS5、Hysteria2、TUIC 的常用参数。支持卡片、列表、拖动排序、标签、分组、批量管理和本地字段检查 |

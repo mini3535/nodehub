@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PreviewPane from './PreviewPane.vue'
+import type { OnlineDraft } from './online'
 import PageHeader from './PageHeader.vue'
 import {
   computed,
@@ -165,13 +166,15 @@ if (initial && initial.ids.length > ids.value.length)
 const input = ref<HTMLInputElement>(),
   search = ref(''),
   group = ref(''),
-  clientKey = ref(clients.find((c) => c.key === preference('nh-client'))?.key || 'mihomo'),
-  template = ref('select'),
+  clientKey = ref(initial?.client || clients.find((c) => c.key === preference('nh-client'))?.key || 'mihomo'),
+  template = ref(initial?.template || 'select'),
   rename = ref(true),
   include = ref(''),
   exclude = ref(''),
   protocol = ref('')
-const delivery = ref<'file' | 'link'>(initial?.delivery || 'file'),
+const delivery = ref<'file' | 'link'>(
+    initial?.delivery || (local && location.hash === '#subscribe' ? 'link' : 'file'),
+  ),
   label = ref(''),
   device = ref(''),
   ttl = ref(0),
@@ -194,7 +197,14 @@ const delivery = ref<'file' | 'link'>(initial?.delivery || 'file'),
   editor = ref<HTMLTextAreaElement>(),
   autoBusy = ref(false)
 watch(clientKey, (key) => remember('nh-client', key))
-const subscription = computed(() => !local && delivery.value === 'link')
+const subscription = computed(() => delivery.value === 'link')
+if (local) {
+  const syncMode = () => {
+    delivery.value = location.hash === '#subscribe' ? 'link' : 'file'
+  }
+  window.addEventListener('hashchange', syncMode)
+  onBeforeUnmount(() => window.removeEventListener('hashchange', syncMode))
+}
 const lineCount = computed(() => (text.value.trim() ? text.value.trimEnd().split('\n').length : 0))
 const activeFilters = computed(() => [include.value, exclude.value, protocol.value].filter(Boolean).length)
 const shortcut = /Mac|iPad|iPhone/.test(navigator.platform) ? '⌘' : 'Ctrl'
@@ -500,7 +510,7 @@ function clear() {
   advanced.value = false
   showCode.value = false
   moreLink.value = false
-  delivery.value = 'file'
+  if (!local) delivery.value = 'file'
   invalidate()
   void nextTick(() => editor.value?.focus())
 }
@@ -546,11 +556,29 @@ function payload() {
     protocol: protocol.value,
   }
 }
+// Re-render just the selected nodes as canonical URIs. Never forward raw files,
+// rejected lines, excluded credentials, masked previews or remote sources.
+async function prepareDraft(): Promise<OnlineDraft | undefined> {
+  if (!local || !subscription.value || blocked.value) return
+  const start = revision
+  if (!preview.value) await operate('preview', true)
+  if (!active || start !== revision || !preview.value?.count || blocked.value) return
+  pending.value = 'transfer'
+  try {
+    const result = await api<Report>('convert/export', { ...payload(), sub: { format: 'links' } })
+    if (active && start === revision && result.count === preview.value?.count)
+      return { text: result.data, client: clientKey.value, template: template.value }
+  } catch (e) {
+    notify(e instanceof Error ? e.message : '生成节点链接失败，请检查输入。', true)
+  } finally {
+    pending.value = ''
+  }
+}
 async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'reload', automatic = false) {
   if (
     waiting.value ||
     missing.value ||
-    (action === 'issue' && !subscription.value) ||
+    (action === 'issue' && (local || !subscription.value)) ||
     (local && (needsRead.value || action === 'reload'))
   )
     return
@@ -696,7 +724,7 @@ async function operate(action: 'preview' | 'download' | 'copy' | 'issue' | 'relo
   }
 }
 function handlePreview() {
-  if (preview.value?.data && !conversionError.value && !subscription.value) {
+  if (preview.value?.data && !conversionError.value && (local || !subscription.value)) {
     showCode.value = true
     foldedCode.value = false
     reviewed = true
@@ -709,10 +737,10 @@ function handlePreview() {
 <template>
   <div class="converter" :class="{ standalone: local, linking: subscription }">
     <div class="site-title" v-if="local">
-      <h1>节点转换</h1>
+      <h1>在线转换</h1>
       <span class="privacy-note">
         <ShieldCheck />
-        本地转换，数据不上传
+        {{ subscription ? '预览在本机完成' : '本地转换，数据不上传' }}
       </span>
     </div>
     <PageHeader v-else>
@@ -895,8 +923,8 @@ function handlePreview() {
       </section>
       <section class="delivery" aria-labelledby="output-title">
         <div class="convert-heading">
-          <h2 id="output-title">{{ local ? '客户端配置' : '输出方式' }}</h2>
-          <div v-if="!local" class="switcher" role="group" aria-label="输出方式">
+          <h2 id="output-title">输出方式</h2>
+          <div class="switcher" role="group" aria-label="输出方式">
             <button :aria-pressed="!subscription" @click="delivery = 'file'">
               <FileText />
               配置文件
@@ -906,7 +934,6 @@ function handlePreview() {
               订阅链接
             </button>
           </div>
-          <span v-else class="format-tag">{{ output.extension }}</span>
         </div>
         <div class="target-fields">
           <label class="field">
@@ -942,12 +969,25 @@ function handlePreview() {
           </div>
         </div>
         <div class="target-note" v-if="!subscription || format !== 'full' || policy?.mode !== 'select'">
-          <span>{{ !subscription || format === 'provider' ? localNotes[format] : client.note }}</span>
+          <span v-if="!local || !subscription || format !== 'full'">
+            {{ !subscription || format === 'provider' ? localNotes[format] : client.note }}
+          </span>
           <span v-if="format === 'full' && policy?.mode !== 'select'">
             客户端会每 300 秒向 www.gstatic.com 检查可用性。
           </span>
         </div>
-        <template v-if="subscription">
+        <slot
+          v-if="local && subscription"
+          name="online"
+          :prepare="prepareDraft"
+          :preview="handlePreview"
+          :disabled="missing || needsRead"
+          :blocked="blocked"
+          :report="preview"
+          :skip="skip"
+          :client="client.title"
+        />
+        <template v-else-if="subscription">
           <div v-if="!sent" class="subscription-meta">
             <button
               class="link-preferences"
@@ -1001,7 +1041,7 @@ function handlePreview() {
             }}」。要在另一台设备使用，可为它单独生成链接。
           </div>
         </template>
-        <div class="output-footer">
+        <div v-if="!local || !subscription" class="output-footer">
           <div v-if="!subscription" class="output-safety">
             <LockKeyhole />
             预览已脱敏，下载和复制含完整凭据。
@@ -1150,7 +1190,7 @@ function handlePreview() {
             </label>
           </template>
         </div>
-        <template v-if="!subscription && preview?.data && (local || showCode)">
+        <template v-if="preview?.data && (local || (!subscription && showCode))">
           <PreviewPane
             v-model:folded="foldedCode"
             :title="format === 'base64' ? '编码前的链接' : preview.filename"

@@ -368,11 +368,6 @@
 .convert-actions:has(.read-first) .export-primary {
   display: none;
 }
-.format-tag {
-  color: var(--accent);
-  font-weight: 600;
-  font-size: 13px;
-}
 .redacted,
 .output-safety,
 .code-bar {

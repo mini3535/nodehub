@@ -2,12 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.13
+version=0.1.14
 # The ZIP build changes only the image source. Both editions use this menu.
 offline=false
 bundle=
-compose_sha256=8a507b87e63c83cf9ac061bb96c94104e89c703f9d285a8e2050edfab5865987
-offline_sha256=49d11d2131670f3a6a8ee413c6ec9507cfc274b0744f686f98b373a8c803600f
+compose_sha256=250b3cc4c20de4fdcc9cb2e3161b8562b3e80e7af308e0d566b98316dedf25fb
+offline_sha256=b4db3fb41df63bcd8971ea5c5197465da77d5fdb91a699e8d4623c822b1c3e74
 project=nodehub
 mode=
 host=
@@ -312,6 +312,12 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        49d11d2131670f3a6a8ee413c6ec9507cfc274b0744f686f98b373a8c803600f|\
+        8a507b87e63c83cf9ac061bb96c94104e89c703f9d285a8e2050edfab5865987|\
+        d3cb5a188c9cba024362eb06cb6fce5e0fe889719d8410cd8732207f7066d97e|\
+        0dc3d29e9f00cb062dd90080417dc00877646628e90fb0e8191e1fdf44ff837b|\
+        da6e36fe0c66a945bfbafb256a9cbfa4b1f394f47877a626f665f55a31425db9|\
+        03a0909c1dcd095d79960df4c2834f79959822c631605970e2540b810a2c3652|\
         e190b5e724636c2f26dfb2c2167c701087e27be838751105df2f14dab3f0806a|\
         be4453c81c10fbf4a7e9d695270000cffbed9d98bf14657783545c2115925425|\
         fcd3a75d26d935df46212c296af878657e906811f4c1fb487f215cceab5a92d3|\
@@ -1029,6 +1035,7 @@ retire_installer() {
         install-online.sh:0d4fd968fd59d85768c5050b2f6e24a8fbfccb5e28fca05e7e7583986d2e46cb) ;;
         install.sh:5e751c5543a1f4890197d9891bde65539842d65e4f85ce121ba7bfb4cd41863a) ;;
         install-online.sh:ac5c69e7d7021b8347ffcd416a61dce89ba1c11f88c4bf444eac0a262eaf41db|install.sh:8695a67021a16e836d944d727986640b8d36d9bc83e51e19457e264203c9739a) ;;
+        install-online.sh:17c6275231dfe282aaba34875831dac6e238957014de7c45463abea07a8a5100|install.sh:a382703c3a476f2ffa9a964037430a08cfdea8bc88e00d724351ff538979c343) ;;
         install-online.sh:6df03cfa3f7d14d7923ee82c3268f655d142d892d4f846fedf9fc74630992d0d|install.sh:877bd19563ca8b29e33c3ef30fc7e828abc227b3bd6594203dd62d1185c1154a) ;;
         *) return 0 ;;
     esac

@@ -42,13 +42,13 @@ go run ./scripts/loadcheck -bin ./bin/nodehub -idle 5m
 
 ## 测试浏览器版
 
-浏览器版由 `cmd/browser` 将 `internal/catalog` 编译为 WebAssembly，独立 Worker 在页面内存中完成转换。页面只支持本地文件和粘贴内容。运行以下命令前先执行 `(cd web && npm ci)`，并按上文准备浏览器。
+浏览器版由 `cmd/browser` 将 `internal/catalog` 编译为 WebAssembly，独立 Worker 在页面内存中完成转换。文件和粘贴内容只在本地解析。另有跨窗口接收测试，执行前先按上文构建面板和 `bin/nodehub`，准备浏览器。
 
 ```sh
 (cd web && npm run build:pages && npm run test:pages)
 ```
 
-输出位于 `web/dist-pages/`。测试在仓库子路径加载资源，然后断网，核对五种导出、脱敏预览、文件导入、筛选和移动布局。使用 `NODEHUB_PAGES_URL=https://mini3535.github.io/nodehub/` 可测试实际部署。测试使用虚构输入。
+输出位于 `web/dist-pages/`。测试在仓库子路径加载资源，然后断网，核对五种导出、脱敏预览、文件导入、筛选和移动布局。随后在另一随机回环端口启动临时正式面板，核对取消、登录、筛选、签发、下载、撤销、二维码及导入地址。设置 `MIHOMO_BIN` 或 `VERGE_MIHOMO_BIN` 可检查实际下载的 YAML。使用 `NODEHUB_PAGES_URL=https://mini3535.github.io/nodehub/` 可测试实际部署。测试使用虚构输入。
 
 ## 构建发行包
 

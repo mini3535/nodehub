@@ -1,6 +1,6 @@
 # 部署与访问
 
-NodeHub 完整版部署在你自己的 Linux 服务器上。安装完成后，用电脑或手机浏览器打开显示的网址。关闭服务器终端后，服务继续运行。GitHub Pages 提供浏览器内转换，账号、节点保存和设备订阅由自托管完整版提供。
+NodeHub 完整版部署在你自己的 Linux 服务器上。安装完成后，用电脑或手机浏览器打开显示的网址。关闭服务器终端后，服务继续运行。GitHub Pages 提供浏览器内转换，账号、节点保存和设备订阅由自托管完整版提供。v0.1.14 起可在[在线转换](https://mini3535.github.io/nodehub/#subscribe)填写自己的 HTTPS 管理网址，在面板接收节点并生成链接。无需配置跨域 API。
 
 ## 快速开始
 
@@ -259,14 +259,14 @@ docker compose exec -T nodehub /nodehub -show-setup-key
 
 从本版开始，入口改变后可用 `nh --restore-entry` 恢复上次配置。备份目录和受限证书目录应一起保留。恢复过程也会检查端口、证书、镜像和服务，继续保留当前订阅根地址。
 
-配置回退不恢复数据库。v0.1.13 沿用 v0.1.12 的数据格式。跨越有数据迁移的版本时，须使用升级前数据库备份恢复，并核对授权。
+配置回退不恢复数据库。v0.1.14 沿用 v0.1.13 的数据格式。跨越有数据迁移的版本时，须使用升级前数据库备份恢复，并核对授权。
 
 ```sh
 # 在线检查和升级，不更换入口
 nh --update
 
 # 离线包原地升级，保留入口与数据
-sh /绝对路径/nodehub-v0.1.13-docker/install.sh --upgrade
+sh /绝对路径/nodehub-v0.1.14-docker/install.sh --upgrade
 ```
 
 修改入口独立执行，使用 `nh` 中的 `c` 或 `--reconfigure`。入口完全相同时保持原容器。重配不拉取、升级或降级镜像。
@@ -277,11 +277,11 @@ sh /绝对路径/nodehub-v0.1.13-docker/install.sh --upgrade
 
 ## Docker 离线安装包
 
-在可联网的机器下载 `nodehub-v0.1.13-docker.zip` 并传到服务器。包内包含双架构预构建镜像、同一套菜单、Compose、反代示例、部署与恢复说明。服务器无需从镜像仓库下载，也无需现场构建。
+在可联网的机器下载 `nodehub-v0.1.14-docker.zip` 并传到服务器。包内包含双架构预构建镜像、同一套菜单、Compose、反代示例、部署与恢复说明。服务器无需从镜像仓库下载，也无需现场构建。
 
 ```sh
-unzip nodehub-v0.1.13-docker.zip
-cd nodehub-v0.1.13-docker
+unzip nodehub-v0.1.14-docker.zip
+cd nodehub-v0.1.14-docker
 sha256sum -c SHA256SUMS
 sh ./install.sh
 ```

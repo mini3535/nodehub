@@ -1,13 +1,13 @@
 {
   "name": "nodehub-web",
   "private": true,
-  "version": "0.1.13",
+  "version": "0.1.14",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "build:pages": "../scripts/pages.sh",
-    "test:pages": "node tests/pages.mjs",
+    "test:pages": "node tests/pages.mjs && node tests/online.mjs",
     "check": "vue-tsc --noEmit",
     "test:browser": "node tests/browser.mjs && node tests/management.mjs",
     "format": "prettier --write src tests site/BrowserApp.vue site/main.ts site/site.css vite.config.ts index.html"
@@ -15,6 +15,7 @@
   "dependencies": {
     "@lucide/vue": "1.96.0",
     "flag-icons": "7.5.0",
+    "uqr": "0.1.3",
     "vue": "3.5.48"
   },
   "devDependencies": {

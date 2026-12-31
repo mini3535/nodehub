@@ -661,6 +661,21 @@ esac
         self.assertIn('ACME_METHOD=tls',env.read_text())
         self.assertIn('0.0.0.0:443:9443',(env.parent/'compose.yaml').read_text())
 
+    def test_upgrade_previous_automatic_https(self):
+        env = self.deployment()
+        self.install('--reconfigure', *self.automatic('http'))
+        manifest = env.parent / 'compose.yaml'
+        before = env.read_bytes()
+        current = manifest.read_text()
+        previous = current.replace('nodehub:'+VERSION, 'nodehub:0.1.13')
+        self.assertIn('0.0.0.0:80:9080', previous)
+        manifest.write_text(previous)
+        self.env.update(BINDING='0.0.0.0:18443', LIVE_SECURE='true', LISTEN='80 18443',
+                        IMAGE_REF='ghcr.io/mini3535/nodehub:0.1.13')
+        self.install('--upgrade')
+        self.assertEqual(manifest.read_text(), current)
+        self.assertEqual(env.read_bytes(), before)
+
     def test_upgrade_previous_tls_manifest(self):
         env = self.deployment();manifest=env.parent/'compose.yaml'
         self.install('--reconfigure','--tls','panel.example.org:18443',*self.tls_files())
