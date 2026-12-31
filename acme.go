@@ -24,7 +24,7 @@ import (
 const checkInterval = time.Hour
 
 // DNS credentials never go through Compose environment variables or CLI arguments.
-func dnsProvider(method, file string) (certmagic.DNSProvider, error) {
+func dnsProvider(method, file string, hostname ...string) (certmagic.DNSProvider, error) {
 	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 || info.Mode().Perm()&0077 != 0 {
 		return nil, errors.New("DNS 凭据需要仅所有者可读的普通文件，最多 4 KiB")
@@ -45,6 +45,13 @@ func dnsProvider(method, file string) (certmagic.DNSProvider, error) {
 		}
 		fields[k] = v
 	}
+	if method == "cloudflare-device" && len(fields) == 1 && fields["BROWSER_AUTH"] == "1" {
+		host := os.Getenv("TLS_HOSTNAME")
+		if len(hostname) > 0 {
+			host = hostname[0]
+		}
+		return newCloudflareDeviceProvider(host, filepath.Join(filepath.Dir(file), "oauth"))
+	}
 	id, key := fields["ACCESS_KEY_ID"], fields["ACCESS_KEY_SECRET"]
 	if method == "cloudflare" && len(fields) == 1 && fields["API_TOKEN"] != "" {
 		return &cloudflare.Provider{APIToken: fields["API_TOKEN"]}, nil
@@ -64,6 +71,14 @@ func dnsProvider(method, file string) (certmagic.DNSProvider, error) {
 
 func prepareDNS(method string) error {
 	const path = "/tls/dns.env"
+	if method == "cloudflare-device" {
+		if err := os.Mkdir("/tls/oauth", 0700); err != nil {
+			return errors.New("无法创建新的 Cloudflare 授权目录")
+		}
+		if err := os.Chown("/tls/oauth", 10001, 10001); err != nil {
+			return err
+		}
+	}
 	if _, err := dnsProvider(method, path); err != nil {
 		return err
 	}
@@ -100,8 +115,8 @@ func (m *certificateManager) issuer() (certmagic.ACMEIssuer, error) {
 	case "tls":
 		issuer.DisableTLSALPNChallenge = false
 		issuer.AltTLSALPNPort = 9443
-	case "cloudflare", "alidns", "tencentcloud", "huaweicloud":
-		p, err := dnsProvider(m.method, m.dnsFile)
+	case "cloudflare", "cloudflare-device", "alidns", "tencentcloud", "huaweicloud":
+		p, err := dnsProvider(m.method, m.dnsFile, m.host)
 		if err != nil {
 			return issuer, err
 		}

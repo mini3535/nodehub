@@ -132,13 +132,19 @@ docker network connect nodehub_default REVERSE_PROXY_CONTAINER
 
 HTTP 和 TLS 验证均不需要 DNS 令牌。**80 和 443 都有其他服务时**，如果没有现成 HTTPS 站点和证书，可选 `3 → 1 → 3`。此时只需按实际使用范围放行所选的面板端口。验证仍需要出站网络、DNS 解析、正确的服务器时间与可用的 DNS 授权。
 
-#### Cloudflare 首次授权
+#### Cloudflare 浏览器授权
 
-1. 在 DNS 服务商处选 `1`，填写邮箱，阅读协议并确认端口。需要复用已有 HTTPS 站点时，邮箱处也可输入 `p`。已有凭据文件可在服务商处选 `f`。
-2. 打开 [Cloudflare 预填权限模板](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&name=NodeHub%20DNS)。核对 **区域读取（Zone Read）** 和 **DNS 编辑（DNS Edit）**，把资源限定到面板域名所在的单个区域。以 `panel.example.org` 为例，通常选择 `example.org`。DNS 编辑允许修改该区域的其他记录，务必确认范围。模板无法使用时，可在 Cloudflare 个人资料的 API 令牌页面手动创建相同权限的令牌。
-3. 看到 `API_TOKEN` 和「不回显」提示后，在服务器终端粘贴令牌值并回车。留空回车会取消本次配置。正常升级、重启和续期复用已保存的授权。同一域名重新配置入口时，选 `r` 沿用原授权。更换令牌选 `1` 重新配置。
+DNS 服务商菜单默认的 Cloudflare 选项已经支持浏览器授权。先用 nh --update 升级到 v0.1.16，再进入 nh → c → 3，选择自动证书、DNS 验证和 1 · Cloudflare 浏览器授权。
 
-**正在使用 v0.1.14 原版向导**也能直接打开上面的模板。原版出现「凭据文件路径」时按回车，等到最后的隐藏输入再粘贴。原版没有 `p` 切换快捷项时，取消本次配置，重新进入向导选 `2`，已有实例用 `nh → c → 2`。
+1. 填写域名和证书联系邮箱，确认协议与网站端口。程序自动下载包含固定版本 Cloudflare 官方 CLI 的可选镜像，原服务继续运行。
+2. 打开终端显示的「验证码已填入」链接。浏览器上核对设备代码，登录管理该域名的 Cloudflare 账号并确认权限。无需创建 API 令牌或回到终端粘贴凭据。
+3. 程序自动接收授权，检查账号能否读取目标区域，限制保存目录权限，再申请证书并切换服务。后续续期、重启和升级自动复用并刷新授权。拒绝、超时或验证失败时保留原服务与配置。
+
+程序仍只运行一个 NodeHub 容器。普通镜像保持 Go 单程序，只有浏览器授权使用额外包含 Node.js 与官方 cf 1.4.0 的镜像。授权流程无需在服务器额外监听回调端口，不需要在自己的电脑运行本地终端。详情见[浏览器授权镜像说明](../cloudflare/README.md)及 [Cloudflare 官方登录文档](https://developers.cloudflare.com/api/tooling/auth/login/)。
+
+**请核对授权范围。** 仅请求区域读取、DNS 编辑与离线刷新。OAuth 权限可能覆盖账号内的多个区域，以 Cloudflare 确认页为准。NodeHub 的调用限制为所选域名的 ACME TXT 创建与精确清理。希望云端权限严格限制到单个区域时，在服务商菜单选 t，使用手动令牌。f 可读取现有凭据文件。
+
+手动令牌方式打开[官方权限模板](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&name=NodeHub%20DNS)，只选择面板域名所在的区域，确认区域读取与 DNS 编辑。在最后的隐藏输入处粘贴令牌值。已有授权在同域名重配时选 r 沿用，更换账号或凭据可用 nh → e → 6 重新配置。
 
 **浏览器端口取决于是否启用代理。** 开启橙云时，[Cloudflare 默认支持的 HTTPS 端口](https://developers.cloudflare.com/fundamentals/reference/network-ports/)为 `443`、`8443`、`2053`、`2083`、`2087`、`2096`。新装向导依次推荐其中的空闲端口。若都是忙碌状态，可改用已有 HTTPS 站点。灰云仅做 DNS 解析，终端用户直接访问服务器，可使用 `15846` 等自选端口。向导不会切换代理状态。DNS 验证成功只能说明域名验证通过，仍需确认网站可达。
 
@@ -148,12 +154,13 @@ HTTP 和 TLS 验证均不需要 DNS 令牌。**80 和 443 都有其他服务时*
 
 | 服务商 | `--acme` 值 | 文件内容 |
 | --- | --- | --- |
+| Cloudflare 浏览器授权 | `cloudflare-device` | 无需文件，由官方设备授权自动保存与刷新 |
 | Cloudflare | `cloudflare` | 一行 `API_TOKEN=你的令牌`，区域读取与 DNS 编辑权限 |
 | 阿里云 DNS | `alidns` | 两行 `ACCESS_KEY_ID=AccessKeyId` 和 `ACCESS_KEY_SECRET=AccessKeySecret` |
 | 腾讯云 DNSPod | `tencentcloud` | 两行 `ACCESS_KEY_ID=SecretId` 和 `ACCESS_KEY_SECRET=SecretKey` |
 | 华为云 DNS | `huaweicloud` | 两行 `ACCESS_KEY_ID=AK` 和 `ACCESS_KEY_SECRET=SK` |
 
-已阅读并同意[订户协议](https://letsencrypt.org/repository/)后，也可在服务器用命令配置。以下是三种独立示例，选择其中一种。已有部署只改入口时，用 `nh --reconfigure` 替换开头的 `sh ~/nodehub-install.sh`。
+已阅读并同意[订户协议](https://letsencrypt.org/repository/)后，也可在服务器用命令配置。以下是独立示例，选择其中一种。已有部署只改入口时，用 `nh --reconfigure` 替换开头的 `sh ~/nodehub-install.sh`。
 
 ```sh
 sh ~/nodehub-install.sh --tls panel.example.org --acme http \
@@ -162,11 +169,14 @@ sh ~/nodehub-install.sh --tls panel.example.org --acme http \
 sh ~/nodehub-install.sh --tls panel.example.org:443 --acme tls \
   --email admin@example.org --accept-terms
 
+sh ~/nodehub-install.sh --tls panel.example.org:8443 --acme cloudflare-device \
+  --email admin@example.org --accept-terms
+
 sh ~/nodehub-install.sh --tls panel.example.org:18443 --acme cloudflare \
   --email admin@example.org --accept-terms --dns-file /etc/nodehub/dns.env
 ```
 
-安装器将 DNS 凭据保存到项目下单独的受限目录，先用服务账号检查读取权限，容器只读挂载。原路径后续修改不会同步到副本。更换 DNS 授权可用 `nh → e → 6`，再次选择验证方式并输入新凭据。首次签发、续期和检查由 NodeHub 进程负责，重启后自动恢复，不需要额外的证书容器或定时任务。
+安装器将 DNS 凭据保存到项目下单独的受限目录，先用服务账号检查读取权限。手动凭据只读挂载，浏览器授权目录可写，以保存刷新的凭据。原路径后续修改不会同步到副本。更换 DNS 授权可用 `nh → e → 6`，再次选择验证方式并输入新凭据。首次签发、续期和检查由 NodeHub 进程负责，重启后自动恢复，不需要额外的证书容器或定时任务。
 
 首次安装如果等待签发超时，运行中的服务会继续重试。用 `nh --cert logs` 查看原因，修正网络条件后用 `nh --cert check` 复查。需要更换验证方式可选 `e → 6`。已有部署改入口时，启动或本机检查失败会尝试还原原配置。
 
@@ -273,14 +283,14 @@ docker compose exec -T nodehub /nodehub -show-setup-key
 
 从本版开始，入口改变后可用 `nh --restore-entry` 恢复上次配置。备份目录和受限证书目录应一起保留。恢复过程也会检查端口、证书、镜像和服务，继续保留当前订阅根地址。
 
-配置回退不恢复数据库。v0.1.15 沿用 v0.1.14 的数据格式。跨越有数据迁移的版本时，须使用升级前数据库备份恢复，并核对授权。
+配置回退不恢复数据库。v0.1.16 沿用 v0.1.15 的数据格式。跨越有数据迁移的版本时，须使用升级前数据库备份恢复，并核对授权。
 
 ```sh
 # 在线检查和升级，不更换入口
 nh --update
 
 # 离线包原地升级，保留入口与数据
-sh /绝对路径/nodehub-v0.1.15-docker/install.sh --upgrade
+sh /绝对路径/nodehub-v0.1.16-docker/install.sh --upgrade
 ```
 
 修改入口独立执行，使用 `nh` 中的 `c` 或 `--reconfigure`。入口完全相同时保持原容器。重配不拉取、升级或降级镜像。
@@ -291,11 +301,11 @@ sh /绝对路径/nodehub-v0.1.15-docker/install.sh --upgrade
 
 ## Docker 离线安装包
 
-在可联网的机器下载 `nodehub-v0.1.15-docker.zip` 并传到服务器。包内包含双架构预构建镜像、同一套菜单、Compose、反代示例、部署与恢复说明。服务器无需从镜像仓库下载，也无需现场构建。
+在可联网的机器下载 `nodehub-v0.1.16-docker.zip` 并传到服务器。包内包含双架构预构建镜像、同一套菜单、Compose、反代示例、部署与恢复说明。服务器无需从镜像仓库下载，也无需现场构建。
 
 ```sh
-unzip nodehub-v0.1.15-docker.zip
-cd nodehub-v0.1.15-docker
+unzip nodehub-v0.1.16-docker.zip
+cd nodehub-v0.1.16-docker
 sha256sum -c SHA256SUMS
 sh ./install.sh
 ```

@@ -2,12 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.15
+version=0.1.16
 # The ZIP build changes only the image source. Both editions use this menu.
 offline=false
 bundle=
-compose_sha256=856e2c875602515cce4ef1978cc0a26a5a1a71f687234890419e02140f3b8bd9
-offline_sha256=b40706cb92922ed1281dbd7acb562800650d746e405d3c99dc29dabaf6cb9a3f
+compose_sha256=f6612e650dd32b71b97c1620b8c4eeb14a5386425a1639521d5594f8a807b36c
+offline_sha256=b2763fc9e89836b49246198ed36f9dfa0d62427f96c09d0c065491ec3d690eca
 project=nodehub
 mode=
 host=
@@ -66,7 +66,7 @@ NodeHub 服务器管理菜单。请在 Linux 服务器上运行。
   --direct 地址          通过域名或 IPv4 和自选端口直接访问 HTTP
   --domain 网址          对接已有 HTTPS 反代，可粘贴完整网址
   --tls 网址             独立 HTTPS，可使用已有证书或自动申请
-  --acme 方法            http、tls、cloudflare、alidns、tencentcloud 或 huaweicloud
+  --acme 方法            http、tls、cloudflare-device、cloudflare、alidns、tencentcloud 或 huaweicloud
   --email 邮箱           ACME 账户邮箱
   --accept-terms         同意 Let's Encrypt 订户协议，允许申请和自动续期
   --dns-file 文件        DNS 凭据文件，只在 DNS 验证时使用
@@ -274,6 +274,7 @@ if [ -n "$acme$email$dns_file" ] || [ "$accept_terms" = true ]; then
     [ "$accept_terms" = true ] && valid_email "$email" || fail '自动申请需要 --email 和 --accept-terms。请先阅读 https://letsencrypt.org/repository/'
     case "$acme" in
         http|tls) [ -z "$dns_file" ] || fail '仅 DNS 验证使用凭据文件。' ;;
+        cloudflare-device) [ -z "$dns_file" ] || fail '浏览器授权无需凭据文件。' ;;
         cloudflare|alidns|tencentcloud|huaweicloud) resolve_dns ;;
         *) fail '未知 ACME 验证方式。' ;;
     esac
@@ -319,7 +320,7 @@ case "$engine_major" in ''|*[!0-9]*) fail '无法识别 Docker Engine 版本。'
 [ "$engine_major" -ge 28 ] || fail '请使用 Docker Engine 28 或更高版本。'
 nodehub_docker compose version >/dev/null || fail '请安装 Docker Compose 插件。'
 [ -z "${COMPOSE_PROJECT_NAME:-}${COMPOSE_FILE:-}" ] || fail '请先取消自定义 COMPOSE_PROJECT_NAME 和 COMPOSE_FILE。'
-if [ -n "${NODEHUB_BIND+x}${NODEHUB_PORT+x}${COOKIE_SECURE+x}${PUBLIC_BASE_URL+x}${COMPOSE_ENV_FILES+x}${COMPOSE_DISABLE_ENV_FILE+x}${NODEHUB_TLS_DIR+x}${TLS_CERT_FILE+x}${TLS_KEY_FILE+x}${TLS_HOSTNAME+x}${ACME_METHOD+x}${ACME_EMAIL+x}" ]; then
+if [ -n "${NODEHUB_BIND+x}${NODEHUB_PORT+x}${COOKIE_SECURE+x}${PUBLIC_BASE_URL+x}${COMPOSE_ENV_FILES+x}${COMPOSE_DISABLE_ENV_FILE+x}${NODEHUB_TLS_READ_ONLY+x}${NODEHUB_TLS_DIR+x}${TLS_CERT_FILE+x}${TLS_KEY_FILE+x}${TLS_HOSTNAME+x}${ACME_METHOD+x}${ACME_EMAIL+x}" ]; then
     fail '请先取消已导出的 NodeHub 访问变量和自定义 Compose 环境文件，避免覆盖 .env。'
 fi
 nodehub_compose() { nodehub_docker compose --env-file .env --project-name "$project" --file "$manifest" "$@"; }
@@ -329,6 +330,18 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        3be0937c7efa98f846b0b0f47be62d75cf7d5b275851e70bf0fda3019d852a0f|\
+        6a0580f12f7b06039f4815e26bb642d7c8f911bb877cc48932f4810c9ff45b66|\
+        177a88a0d550f9047b8412f19e4eb95d16ca7694bb85153c4ececa0abc7eb67a|\
+        e0838f52196aefbda523ff748aa11e6a68d430c9798a4d624b90c5b5d5227653|\
+        daaa429d89cd9513e910ee3e5fc2b559c4a408235aace2da6c9bd55a6d682ded|\
+        1137882366c4ee4c26faa054193c570d82bf2130506cef023b160200597e34bb|\
+        1b3bbdd510263ed42984a64325ce22197186d9683875f5a4baf22be48c39d0b9|\
+        0b5c0df596ee009ea6e912593480176f7eaa99375e8aea7807013a61358cfbb1|\
+        63a57c946304d7e41007cd08718c5f5393c884310cdc354c410bf986bccc9a90|\
+        e7b8ba09483be0370b3037ca691b1ed6d28cd194431b6045dd51738d9dfe2816|\
+        856e2c875602515cce4ef1978cc0a26a5a1a71f687234890419e02140f3b8bd9|\
+        b40706cb92922ed1281dbd7acb562800650d746e405d3c99dc29dabaf6cb9a3f|\
         b4db3fb41df63bcd8971ea5c5197465da77d5fdb91a699e8d4623c822b1c3e74|\
         250b3cc4c20de4fdcc9cb2e3161b8562b3e80e7af308e0d566b98316dedf25fb|\
         7059a630b9020bb3b69f9ecc23ede3aa4c48366fd330d972750fdf2452f2daff|\
@@ -394,9 +407,10 @@ inspect_project() {
         # Accept released patch versions in this minor line, including this build.
         # Derive the upper bound from the menu version on every upgrade/status check.
         printf '%s\n' "$info" | awk -v current="$version" '
-            NR == 1 && /^nodehub (ghcr[.]io\/mini3535\/)?nodehub:([0-9]+[.][0-9]+[.][1-9][0-9]*|latest) nodehub_nodehub-data:\/data$/ {
+            NR == 1 && /^nodehub (ghcr[.]io\/mini3535\/)?nodehub:([0-9]+[.][0-9]+[.][1-9][0-9]*(-cloudflare)?|latest) nodehub_nodehub-data:\/data$/ {
                 sub(/^.*:/, "", $2)
                 split(current, c, /[.]/)
+                sub(/-cloudflare$/, "", $2)
                 split($2, v, /[.]/)
                 ok = ($2 == "latest" || ("v" v[1] "." v[2] == "v" c[1] "." c[2] && v[3] + 0 <= c[3] + 0))
             }
@@ -457,7 +471,7 @@ check_files() {
     if [ -e .env ] || [ -L .env ]; then
         [ "$existing" = true ] && [ -f .env ] && [ ! -L .env ] && LC_ALL=C awk '
             /^[[:space:]]*(#|$)/ {next}
-            /^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|PUBLIC_BASE_URL|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT|NODEHUB_TLS_DIR|TLS_CERT_FILE|TLS_KEY_FILE|TLS_HOSTNAME|ACME_METHOD|ACME_EMAIL)=[^[:space:]$]*$/ {
+            /^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|PUBLIC_BASE_URL|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT|NODEHUB_TLS_DIR|NODEHUB_TLS_READ_ONLY|TLS_CERT_FILE|TLS_KEY_FILE|TLS_HOSTNAME|ACME_METHOD|ACME_EMAIL)=[^[:space:]$]*$/ {
                 split($0,a,"="); if (++seen[a[1]]==1) next
             }
             {exit 1}' .env || fail '已有 .env 含非标准设置或归属不明，请手动合并。'
@@ -548,7 +562,7 @@ choose_port() {
     fi
     port_mode=$mode
     if [ "$mode" = keep ]; then port_mode=$previous_mode; fi
-    if [ "$acme" = cloudflare ]; then
+    if { [ "$acme" = cloudflare ] || [ "$acme" = cloudflare-device ]; }; then
         if [ "$previous_mode" != tls ] || [ "$suggested" != "$previous_port" ]; then
             for candidate in $cloudflare_ports; do
                 if ! port_taken "$candidate"; then suggested=$candidate; break; fi
@@ -592,6 +606,11 @@ setting() {
 }
 load_entry() {
     previous_acme=$(setting ACME_METHOD)
+    case "$(setting NODEHUB_TLS_READ_ONLY):$previous_acme" in
+        :*|true:*) : ;;
+        false:cloudflare-device) : ;;
+        *) fail '仅 Cloudflare 浏览器授权允许写入受限授权目录。' ;;
+    esac
     previous_email=$(setting ACME_EMAIL)
     previous_mode=$(setting NODEHUB_ENTRY)
     previous_host=$(setting NODEHUB_HOST)
@@ -629,7 +648,7 @@ load_entry() {
                 valid_domain "$previous_host" && valid_email "$previous_email" && [ -z "$(setting TLS_CERT_FILE)$(setting TLS_KEY_FILE)" ] || fail '请核对自动证书配置。'
                 case "$previous_acme" in
                     http|tls) : ;;
-                    cloudflare|alidns|tencentcloud|huaweicloud) [ -n "$previous_tls_dir" ] || fail '缺少 DNS 凭据目录。' ;;
+                    cloudflare|cloudflare-device|alidns|tencentcloud|huaweicloud) [ -n "$previous_tls_dir" ] || fail '缺少 DNS 凭据目录。' ;;
                     *) fail '未知验证方式。' ;;
                 esac
             else
@@ -724,11 +743,11 @@ choose_certificate() {
     default_cert=1
     if valid_ipv4 "$host"; then default_cert=2; fi
     if [ "$previous_mode" = tls ] && [ "$previous_host" = "$host" ] && [ -z "$previous_acme" ]; then default_cert=2; fi
-    if [ "$previous_mode" = tls ] && [ "$previous_host" = "$host" ] && [ "$previous_acme" = cloudflare ] &&
+    if [ "$previous_mode" = tls ] && [ "$previous_host" = "$host" ] && { [ "$previous_acme" = cloudflare ] || [ "$previous_acme" = cloudflare-device ]; } &&
         [ -d "$previous_tls_dir" ] && [ ! -L "$previous_tls_dir" ]; then default_cert=r; fi
     while :; do
         printf '%s\n' '' '独立 HTTPS · 证书来源' >&2
-        if [ "$default_cert" = r ]; then printf '%s\n' '  r. 沿用此域名的 Cloudflare 授权和证书 · 换令牌选 1' >&2; fi
+        if [ "$default_cert" = r ]; then printf '%s\n' '  r. 沿用此域名的 Cloudflare 授权和证书 · 重新授权选 1' >&2; fi
         printf '%s\n' '  1. 自动申请免费证书 · 公网域名，自动续期和热加载' \
             '  2. 已有证书和私钥 · 免填 DNS 令牌，支持含 IP 地址的证书' >&2
         if valid_domain "$host"; then printf '%s\n' '  p. 改用已有 HTTPS 站点 · 保留域名，免填令牌' >&2; fi
@@ -768,15 +787,18 @@ choose_certificate() {
             1) if ! port_taken 80; then acme=http; break; fi; printf '%s\n' '80 已被占用，请改选 TLS 或 DNS 验证。' >&2 ;;
             2) if ! port_taken 443; then acme=tls; break; fi; printf '%s\n' '443 已被占用，请改选 HTTP 或 DNS 验证。' >&2 ;;
             3)
-                printf '%s\n' '  1. Cloudflare    2. 阿里云 DNS    3. 腾讯云 DNSPod    4. 华为云 DNS' \
+                printf '%s\n' '  1. Cloudflare 浏览器授权 · 无需创建或粘贴令牌' \
+                    '  t. Cloudflare 手动令牌    2. 阿里云 DNS    3. 腾讯云 DNSPod    4. 华为云 DNS' \
                     '  f. 使用 Cloudflare 凭据文件    p. 改用已有 HTTPS 站点，免填令牌' >&2
                 ask '选择 DNS 服务商，输入 0 返回。 '
                 case "$answer" in
                     1)
-                        acme=cloudflare; prompt_dns=true
-                        printf '%s\n' '最后一步会显示 Cloudflare 权限模板链接，再粘贴一次令牌即可。' \
-                            '想免填令牌，可在下一步输入 p，改用已有 HTTPS 站点。' >&2
+                        acme=cloudflare-device; prompt_dns=false
+                        printf '%s\n' '最后一步打开 Cloudflare 官方设备授权链接，登录并确认权限即可。' \
+                            '程序自动保存和刷新授权。会按需下载含官方 CLI 的镜像，仍只运行一个容器。' \
+                            '授权范围以官方确认页为准。需要单区域令牌可返回后选 t。' >&2
                         break ;;
+                    t) acme=cloudflare; prompt_dns=true; break ;;
                     f) acme=cloudflare; printf '%s\n' '文件只需一行 API_TOKEN=令牌' >&2 ;;
                     p) switch_to_proxy; return 0 ;;
                     2) acme=alidns ;;
@@ -1088,7 +1110,7 @@ report_entry() {
                         '没有 HTTPS 反代时，打开菜单选 c → 1 改为受限 HTTP 直连、c → 3 配置独立 HTTPS，或 c → 4 使用 Funnel。' \
                         '修改入口保留账号和节点，无需重装。' >&2
                 elif [ "$1" = tls ]; then
-                    if [ "${acme:-$previous_acme}" = cloudflare ] && ! cloudflare_port_supported "$port"; then cloudflare_port_hint "$port"; fi
+                    if { [ "${acme:-$previous_acme}" = cloudflare ] || [ "${acme:-$previous_acme}" = cloudflare-device ]; } && ! cloudflare_port_supported "$port"; then cloudflare_port_hint "$port"; fi
                     printf '独立 HTTPS 监听 TCP %s。请核对域名解析和入站规则，选 e 检查证书、续期和热加载。\n' "$port" >&2
                 else
                     printf '%s\n' '请检查 tailscale funnel status、DNS 和设备授权。' >&2
@@ -1340,6 +1362,9 @@ if [ -n "$acme" ]; then
     if [ "$mode" = keep ]; then host=$previous_host; fi
     valid_domain "$host" && valid_email "$email" || fail '自动申请需要公网域名和邮箱。'
     case "$host" in *.local|*.localhost|*.internal|*.home.arpa) fail '自动申请需要公网域名。' ;; esac
+    if [ "$acme" = cloudflare-device ] && [ "$reconfigure" = true ]; then
+        printf '%s\n' "$installed_version" | awk -F. '$1==0 && $2==1 && $3>=16 {ok=1} END {exit !ok}' || fail '浏览器授权需要 v0.1.16 或更新镜像，请先运行 nh --update。'
+    fi
     if [ "$reconfigure" = true ]; then
         printf '%s\n' "$installed_version" | awk -F. '$1==0 && $2==1 && $3>=13 {ok=1} END {exit !ok}' || fail '自动证书需要 v0.1.13 或更新版本，请先选 u 升级。'
     fi
@@ -1364,7 +1389,7 @@ if [ "$mode" = tls ]; then
 fi
 valid_port "$https_port" || fail '浏览器 HTTPS 端口必须为 1 到 65535 的整数。'
 choose_port
-if [ "$acme" = cloudflare ] && { [ "$mode" = tls ] || [ "$port_only" = true ]; } && [ "$restore_entry" = false ]; then
+if { [ "$acme" = cloudflare ] || [ "$acme" = cloudflare-device ]; } && { [ "$mode" = tls ] || [ "$port_only" = true ]; } && [ "$restore_entry" = false ]; then
     review_cloudflare_port
 fi
 if [ "$mode" = tls ]; then https_port=$port; fi
@@ -1508,13 +1533,14 @@ mkdir .nodehub-install.lock 2>/dev/null || fail '当前目录已有安装进程�
 locked=true
 work=$(mktemp -d ./.nodehub-install.XXXXXXXX)
 if [ "$reconfigure" = true ]; then
+    original_image=$(nodehub_compose config --images)
     cp "$manifest" "$work/compose.yaml"
     expected=$(sha256sum "$manifest"); expected=${expected%% *}
 else
     expected_version=$version
 fi
 if [ "$reconfigure" = true ]; then
-    printf '%s\n' '沿用已安装镜像，仅修改访问配置。'
+    printf '%s\n' '保持应用版本，准备访问配置所需的镜像。'
 elif [ "$offline" = true ]; then
     image="nodehub-v$version-linux-${platform#linux/}.docker.tar.gz"
     printf '正在校验离线包并准备 %s 镜像。\n' "$platform"
@@ -1547,6 +1573,18 @@ if [ -n "$acme$previous_acme" ]; then
     official_manifest "$work/ports.yaml" || fail '无法核对域名验证端口配置，未修改服务。'
     mv "$work/ports.yaml" "$work/compose.yaml"
 fi
+image_suffix=
+if [ "$acme" = cloudflare-device ]; then image_suffix=-cloudflare; fi
+sed -E "/^    image: /s/(-cloudflare)?$/$image_suffix/" "$work/compose.yaml" > "$work/image.yaml"
+official_manifest "$work/image.yaml" || fail '无法核对所选镜像的官方清单，原服务未变更。'
+mv "$work/image.yaml" "$work/compose.yaml"
+if [ "$acme" = cloudflare-device ] && [ -z "$tls_dir" ]; then
+    case "$PWD" in *,*) fail '浏览器授权的项目目录不能包含逗号。' ;; esac
+    new_tls_dir=$(mktemp -d ./.nodehub-tls.XXXXXXXX)
+    printf 'BROWSER_AUTH=1\n' > "$new_tls_dir/dns.env"
+    chmod 600 "$new_tls_dir/dns.env"
+    tls_dir=$new_tls_dir
+fi
 if [ -n "$dns_file" ] || [ "$prompt_dns" = true ]; then
     case "$PWD" in *,*) fail 'DNS 验证的项目目录不能包含逗号。' ;; esac
     new_tls_dir=$(mktemp -d ./.nodehub-tls.XXXXXXXX)
@@ -1566,7 +1604,7 @@ elif [ -n "$tls_cert_source$tls_key_source" ]; then
     tls_dir=$new_tls_dir
 fi
 if [ -f .env ]; then
-    awk '!/^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT|NODEHUB_TLS_DIR|TLS_CERT_FILE|TLS_KEY_FILE|TLS_HOSTNAME|ACME_METHOD|ACME_EMAIL)=/' .env > "$work/.env"
+    awk '!/^(NODEHUB_BIND|NODEHUB_PORT|COOKIE_SECURE|NODEHUB_ENTRY|NODEHUB_HOST|NODEHUB_HTTPS_PORT|NODEHUB_TLS_DIR|NODEHUB_TLS_READ_ONLY|TLS_CERT_FILE|TLS_KEY_FILE|TLS_HOSTNAME|ACME_METHOD|ACME_EMAIL)=/' .env > "$work/.env"
 else
     echo PUBLIC_BASE_URL= > "$work/.env"
 fi
@@ -1578,6 +1616,7 @@ case "$entry" in
     unknown) host=; https_port= ;;
 esac
 printf 'NODEHUB_ENTRY=%s\nNODEHUB_HOST=%s\nNODEHUB_HTTPS_PORT=%s\n' "$entry" "$host" "$https_port" >> "$work/.env"
+if [ "$acme" = cloudflare-device ]; then printf 'NODEHUB_TLS_READ_ONLY=false\n' >> "$work/.env"; fi
 if [ -n "$acme" ]; then
     printf 'ACME_METHOD=%s\nACME_EMAIL=%s\nTLS_HOSTNAME=%s\n' "$acme" "$email" "$host" >> "$work/.env"
     if [ -n "$tls_dir" ]; then printf 'NODEHUB_TLS_DIR=%s\n' "$tls_dir" >> "$work/.env"; fi
@@ -1588,7 +1627,7 @@ if [ "$reconfigure" = true ] && [ "$bind" = "$previous_bind" ] && [ "$port" = "$
     [ "$secure" = "$previous_secure" ] && [ "$entry" = "$previous_mode" ] &&
     [ "$host" = "$previous_host" ] && [ "$https_port" = "$previous_https" ] && [ -z "$new_tls_dir" ] &&
     [ "$acme" = "$previous_acme" ] && [ "$email" = "$previous_email" ] && [ "$tls_dir" = "$previous_tls_dir" ] &&
-    cmp -s "$manifest" "$work/compose.yaml"; then
+    cmp -s "$manifest" "$work/compose.yaml" && cmp -s .env "$work/.env"; then
     probe_local || fail "本机检查失败。$probe_error。"
     printf '%s\n' '访问配置没有变化，保持当前容器运行。'
     report_entry "$entry"
@@ -1599,22 +1638,25 @@ fi
     cd "$work"
     manifest=compose.yaml
     nodehub_compose config --quiet
-    if [ "$reconfigure" = true ]; then
+    configured_image=$(nodehub_compose config --images)
+    if [ "$reconfigure" = true ] && [ "$configured_image" = "$original_image" ]; then
         running_image=$(nodehub_docker inspect -f '{{.Image}}' "$containers")
         configured_image=$(nodehub_compose config --images)
         local_image=$(nodehub_docker image inspect --format '{{.Id}}' "$configured_image")
         [ -n "$running_image" ] && [ "$running_image" = "$local_image" ] || fail '本地镜像标签已变化。原服务未变更，请先核对镜像。'
     elif [ "$offline" = true ]; then
+        image="nodehub-v$version-linux-${platform#linux/}$image_suffix.docker.tar.gz"
+        [ -f "$bundle/$image" ] || fail '离线包缺少所需镜像，请下载完整新版 Docker 包。'
+        (cd "$bundle" && awk -v file="$image" '$2==file {n++} END {exit n!=1}' SHA256SUMS &&
+            sha256sum -c SHA256SUMS >/dev/null) || fail '离线镜像校验失败，原服务未变更。'
         nodehub_docker load -i "$bundle/$image" || fail '本地镜像载入失败。原服务未变更。'
-        [ "$(nodehub_docker image inspect --format '{{.Os}}/{{.Architecture}}' "nodehub:$version")" = "$platform" ] || fail '离线镜像与服务器架构不符。'
+        [ "$(nodehub_docker image inspect --format '{{.Os}}/{{.Architecture}}' "nodehub:$version$image_suffix")" = "$platform" ] || fail '离线镜像与服务器架构不符。'
     else
         nodehub_compose pull || fail '拉取失败。原服务未变更，请检查 GHCR 连通性后重试。'
     fi
 )
 if [ "$entry" = tls ]; then
-    if [ "$reconfigure" = true ]; then tls_image=$(nodehub_compose config --images)
-    elif [ "$offline" = true ]; then tls_image="nodehub:$version"
-    else tls_image="ghcr.io/mini3535/nodehub:$version"; fi
+    tls_image=$(cd "$work" && manifest=compose.yaml && nodehub_compose config --images)
     if [ -n "$acme" ]; then
         grep -q '^      ACME_METHOD:' "$work/compose.yaml" || fail '当前清单不支持自动 HTTPS，请先升级。'
         case "$acme" in
@@ -1624,11 +1666,19 @@ if [ "$entry" = tls ]; then
                 if [ -n "$new_tls_dir" ]; then
                     nodehub_docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
                         --security-opt no-new-privileges:true --user 0:0 --mount "type=bind,src=$PWD/$tls_dir,dst=/tls" \
-                        "$tls_image" -prepare-dns "$acme" || fail 'DNS 凭据格式或权限有误，原服务未变更。'
+                        --env "TLS_HOSTNAME=$host" "$tls_image" -prepare-dns "$acme" || fail 'DNS 凭据格式或权限有误，原服务未变更。'
                 fi
                 nodehub_docker run --rm --pull never --network none --read-only --cap-drop ALL \
                     --security-opt no-new-privileges:true --user 10001:10001 --mount "type=bind,src=$PWD/$tls_dir,dst=/tls,readonly" \
-                    "$tls_image" -check-dns "$acme" || fail '服务无法读取 DNS 凭据。请检查文件格式、权限和所有者，原服务未变更。'
+                    --env "TLS_HOSTNAME=$host" "$tls_image" -check-dns "$acme" || fail '服务无法读取 DNS 凭据。请检查文件格式、权限和所有者，原服务未变更。'
+                if [ "$acme" = cloudflare-device ] && [ -n "$new_tls_dir" ]; then
+                    printf '%s\n' '打开下方 Cloudflare 官方链接，确认设备代码并授权。无需创建令牌或回到终端粘贴。' \
+                        '仅请求区域读取、DNS 编辑和续期所需的离线访问。授权范围请在官方页面核对。'
+                    nodehub_docker run --rm --pull never --read-only --cap-drop ALL \
+                        --security-opt no-new-privileges:true --user 10001:10001 \
+                        --tmpfs /tmp:size=16m,mode=1777 --mount "type=bind,src=$PWD/$tls_dir,dst=/tls" \
+                        "$tls_image" -cloudflare-login -tls-name "$host" || fail '浏览器授权未完成，原服务未变更。'
+                fi
                 printf '使用 %s DNS 验证，无需额外开放 80 和 443。\n' "$acme" ;;
         esac
     else

@@ -1,7 +1,7 @@
 name: nodehub
 services:
   nodehub:
-    image: ghcr.io/mini3535/nodehub:0.1.15
+    image: ghcr.io/mini3535/nodehub:0.1.16
     restart: unless-stopped
     ports:
       - target: 8787
@@ -12,7 +12,7 @@ services:
       - type: bind
         source: "${NODEHUB_TLS_DIR:-./tls}"
         target: /tls
-        read_only: true
+        read_only: ${NODEHUB_TLS_READ_ONLY:-true}
     environment:
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"

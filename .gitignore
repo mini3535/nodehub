@@ -30,3 +30,5 @@
 /.nodehub-launcher-backup.*
 /.nodehub-last-entry
 /dns.env
+
+/cloudflare/node_modules/

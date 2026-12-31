@@ -33,6 +33,54 @@ for arch in arm64 amd64; do
     tar -xOzf "nodehub-v$version-linux-$arch.tar.gz" "nodehub-v$version-linux-$arch/nodehub" | cmp - "$work/app-$arch"
     if [ "$arch" = arm64 ]; then docker image rm "$image"; fi
 done
+# Check both optional image payloads against the exact release binary.
+cf_image="nodehub:$version-cloudflare"
+for arch in arm64 amd64; do
+    docker load -i "nodehub-v$version-linux-$arch-cloudflare.docker.tar.gz"
+    cid=$(docker create --platform "linux/$arch" "$cf_image" -version)
+    docker cp "$cid:/nodehub" "$work/cf-app-$arch"
+    docker rm "$cid"
+    cmp "$work/app-$arch" "$work/cf-app-$arch"
+    if [ "$arch" = arm64 ]; then docker image rm "$cf_image"; fi
+done
+test "$(docker run --rm --network none --read-only --env HOME=/tmp --tmpfs /tmp --entrypoint /usr/local/bin/node "$cf_image" /opt/cloudflare/node_modules/cf/bin/cf --version)" = 1.4.0
+cf_dir="$work/test-browser-auth"
+mkdir -m 700 "$cf_dir"
+printf 'BROWSER_AUTH=1\n' > "$cf_dir/dns.env"
+chmod 600 "$cf_dir/dns.env"
+docker run --rm --network none --read-only --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
+    --env TLS_HOSTNAME=panel.example.org --mount "type=bind,src=$cf_dir,dst=/tls" "$cf_image" -prepare-dns cloudflare-device
+test "$(sudo stat -c '%a:%u:%g' "$cf_dir/oauth")" = 700:10001:10001
+docker run --rm --network none --read-only --cap-drop ALL --env TLS_HOSTNAME=panel.example.org \
+    --mount "type=bind,src=$cf_dir,dst=/tls,readonly" "$cf_image" -check-dns cloudflare-device
+cf_fixture="$work/cf-fixture"
+mkdir "$cf_fixture"
+python3 - "$GITHUB_WORKSPACE/scripts/check-cloudflare.py" "$cf_fixture/fixture.mjs" <<'PYTHON'
+import runpy,sys
+from pathlib import Path
+fixture=runpy.run_path(sys.argv[1])['FIXTURE']
+Path(sys.argv[2]).write_text("process.env.NH_CF_TRACE='/tls/oauth/test-trace';\nprocess.env.WRANGLER_CF_AUTHORIZATION_TOKEN='fixture-cookie';\n"+fixture)
+PYTHON
+cat > "$cf_fixture/node-wrapper" <<'WRAPPER'
+#!/bin/sh
+exec /usr/local/bin/node-real --import /fixture.mjs "$@"
+WRAPPER
+cat > "$cf_fixture/Dockerfile" <<DOCKERFILE
+FROM $cf_image
+USER 0:0
+RUN mv /usr/local/bin/node /usr/local/bin/node-real
+COPY --chmod=0755 node-wrapper /usr/local/bin/node
+COPY fixture.mjs /fixture.mjs
+USER 10001:10001
+DOCKERFILE
+docker build --network none -t nodehub-cf-fixture:test "$cf_fixture"
+docker run --rm --network none --read-only --cap-drop ALL --tmpfs /tmp:size=16m,mode=1777 \
+    --mount "type=bind,src=$cf_dir,dst=/tls" nodehub-cf-fixture:test \
+    -cloudflare-login -tls-name panel.example.org > "$work/browser-auth.log" 2>&1
+grep -Fq 'https://dash.cloudflare.com/oauth2/device?user_code=TEST-CODE' "$work/browser-auth.log"
+grep -q '授权已保存' "$work/browser-auth.log"
+if grep -Eq 'fixture-access|fixture-refresh' "$work/browser-auth.log"; then exit 1; fi
+printf '%s\n' 'Optional image payloads, unprivileged device login, saved state and prefilled official link passed without network access.'
 # Use no network or real provider account. The unprivileged service must be
 # able to read the staged file, fail closed and remain manageable after a
 # failed first issuance. No test volume is shared with another instance.

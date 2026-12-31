@@ -26,6 +26,10 @@ jobs:
           cache: true
       - run: npm ci --no-audit --no-fund && npm run build
         working-directory: web
+      - name: Test official Cloudflare CLI authorization and refresh without an account
+        run: |
+          npm ci --prefix cloudflare --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
+          python3 scripts/check-cloudflare.py
       - run: python3 scripts/check-online.py -v
       - run: go mod verify && go vet ./... && go test -race -count=1 ./...
       - name: Validate certificate issuance and renewal with a local CA
@@ -118,17 +122,19 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish the two tested images and multi-platform index
+      - name: Publish tested standard and Cloudflare images for both architectures
         run: |
           version="${GITHUB_REF_NAME#v}"
           registry="ghcr.io/$GITHUB_REPOSITORY"
-          for arch in amd64 arm64; do
-            docker load -i "nodehub-v$version-linux-$arch.docker.tar.gz"
-            docker tag "nodehub:$version" "$registry:$version-$arch"
-            docker push --platform "linux/$arch" "$registry:$version-$arch"
-            docker image rm "nodehub:$version"
+          for suffix in '' '-cloudflare'; do
+            for arch in amd64 arm64; do
+              docker load -i "nodehub-v$version-linux-$arch$suffix.docker.tar.gz"
+              docker tag "nodehub:$version$suffix" "$registry:$version$suffix-$arch"
+              docker push --platform "linux/$arch" "$registry:$version$suffix-$arch"
+              docker image rm "nodehub:$version$suffix"
+            done
+            docker buildx imagetools create --tag "$registry:$version$suffix" --tag "$registry:latest$suffix" \
+              "$registry:$version$suffix-amd64" "$registry:$version$suffix-arm64"
+            docker buildx imagetools inspect "$registry:$version$suffix" --raw |
+              jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64", "linux/arm64"]'
           done
-          docker buildx imagetools create --tag "$registry:$version" --tag "$registry:latest" \
-            "$registry:$version-amd64" "$registry:$version-arm64"
-          docker buildx imagetools inspect "$registry:$version" --raw |
-            jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64", "linux/arm64"]'

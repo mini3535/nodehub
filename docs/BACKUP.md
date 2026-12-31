@@ -42,14 +42,14 @@ sudo install -m 0600 -o "$(id -u)" /var/lib/nodehub/master.key "$HOME/nodehub-ke
 
 先暂停对外下载。直接运行时沿用上面的 `-data` 和 `-key-file`，修改为原端口即可。systemd 可将已验证的库和密钥安装到新状态目录，确保实际服务账号可读写数据库文件和目录。保留原目录，确认可用后再处理旧副本。
 
-Compose 可让镜像在宿主机受限目录中创建新库。下例使用离线镜像名 `nodehub:0.1.15`。使用在线镜像的实例请将其替换为 `ghcr.io/mini3535/nodehub:0.1.15`。以下示例假设使用未修改的镜像用户 `10001:10001`，对 rootless 环境按实际 UID 映射调整。请在独立的恢复目录中使用，先把备份和密钥复制为 `backup.db`、`master.key` 并限制读取权限。
+Compose 可让镜像在宿主机受限目录中创建新库。下例使用离线镜像名 `nodehub:0.1.16`。使用在线镜像的实例请将其替换为 `ghcr.io/mini3535/nodehub:0.1.16`。以下示例假设使用未修改的镜像用户 `10001:10001`，对 rootless 环境按实际 UID 映射调整。请在独立的恢复目录中使用，先把备份和密钥复制为 `backup.db`、`master.key` 并限制读取权限。
 
 ```sh
 mkdir -m 700 recovery
 sudo install -m 0600 -o 10001 -g 10001 backup.db recovery/backup.db
 sudo install -m 0600 -o 10001 -g 10001 master.key recovery/master.key
 sudo chown 10001:10001 recovery
-docker run --rm --network none -v "$PWD/recovery:/restore" nodehub:0.1.15 \
+docker run --rm --network none -v "$PWD/recovery:/restore" nodehub:0.1.16 \
   -restore /restore/backup.db -key-file /restore/master.key -data /restore/new
 sudo install -m 0600 -o 10001 -g 10001 recovery/master.key recovery/new/master.key
 ```
@@ -62,10 +62,12 @@ sudo install -m 0600 -o 10001 -g 10001 recovery/master.key recovery/new/master.k
 
 从 v0.1.0 升到 v0.1.1 可沿用原数据目录和密钥。新程序会保留旧快照、链接和撤销记录。旧程序无法处理新增的协议和输出格式。需要回到 v0.1.0 时，请使用升级前的备份并重新核对授权，避免用旧程序直接写入已升级的数据库。
 
-v0.1.15 可沿用 v0.1.14 的数据卷和主密钥，数据格式保持不变。探针采样表和用户、链路相关字段自 v0.1.8 起加入。需要降级时，请使用升级前的备份和旧版程序，在独立目录恢复后核对授权。参见[原目录升级步骤](DEPLOY.md#升级现有部署)。
+v0.1.16 可沿用 v0.1.15 的数据卷和主密钥，数据格式保持不变。探针采样表和用户、链路相关字段自 v0.1.8 起加入。需要降级时，请使用升级前的备份和旧版程序，在独立目录恢复后核对授权。参见[原目录升级步骤](DEPLOY.md#升级现有部署)。
 
 ## 部署配置和证书
 
 除数据库与主密钥外，另行保存原项目中的 Compose、.env，以及独立 HTTPS 使用的证书和私钥。安装器创建的 .nodehub-backup.* 仅保存配置文件，不包含数据库。证书副本保存在 .nodehub-tls.* 受限目录中，配置回退时可能仍会引用旧目录，勿在验证前删除。
 
 证书续期后通过 `nh --reconfigure --tls-cert 证书链路径 --tls-key 私钥路径` 重新载入。迁移到其他服务器时，继续保护密钥并重新核对域名、证书、端口和目录的读取权限。
+
+Cloudflare 浏览器授权保存在项目的受限证书目录中，包含刷新凭据，网页数据库备份不包含它。迁移时可在新服务器重新授权，或通过可信通道单独迁移并保留所有者与目录权限。旧目录可能仍可刷新授权，确认迁移成功后应在 Cloudflare 撤销不再使用的授权。

@@ -20,6 +20,8 @@ FUNNEL = ['--funnel', '--confirm-funnel']
 
 def release_manifest(version):
     text = COMPOSE.read_text().replace('nodehub:'+VERSION, 'nodehub:'+version)
+    if tuple(map(int,version.split('.'))) < (0,1,16):
+        text = text.replace('read_only: '+chr(36)+'{NODEHUB_TLS_READ_ONLY:-true}', 'read_only: true')
     if tuple(map(int,version.split('.'))) < (0,1,13):
         text = ''.join(line for line in text.splitlines(keepends=True) if not line.lstrip().startswith(('ACME_EMAIL:', 'ACME_METHOD:')))
     if tuple(map(int,version.split('.'))) < (0,1,12):
@@ -65,13 +67,14 @@ case "$*" in
     'inspect '*PortBindings*) echo "${BINDING:-127.0.0.1:8969}" ;;
     'inspect '*COOKIE_SECURE*) echo COOKIE_SECURE="${LIVE_SECURE:-true}" ;;
     'inspect '*) echo "nodehub ${IMAGE_REF:-ghcr.io/mini3535/nodehub:0.1.2} $MOUNT" ;;
+    'run --rm '*'-cloudflare-login '*) echo 'https://dash.cloudflare.com/oauth2/device'; exit "${LOGIN_RC:-0}" ;;
     'run --rm '*'-prepare-dns '*) exit "${DNS_RC:-0}" ;;
     'run --rm '*'-check-dns '*) exit "${DNS_READ_RC:-0}" ;;
     *' -cert-action '*) echo '证书管理' ;;
     'run --rm '*'-tls-name '*) exit "${TLS_CHECK_RC:-0}" ;;
     'load -i '*) test -s "$3"; exit "${LOAD_RC:-0}" ;;
     'image inspect '*'.Id}}'*) echo "${LOCAL_IMAGE_ID:-sha256:installed}" ;;
-    *' config --images') echo "${IMAGE_REF:-ghcr.io/mini3535/nodehub:0.1.2}" ;;
+    *' config --images') if test "${STAGED_IMAGES:-}" = true; then sed -n 's/^    image: //p' compose.yaml; exit 0; fi; echo "${IMAGE_REF:-ghcr.io/mini3535/nodehub:0.1.2}" ;;
     'image inspect '*) echo "${IMAGE_PLATFORM:-linux/arm64}" ;;
     *' pull') exit "${PULL_RC:-0}" ;;
     *' -healthcheck') exit "${HEALTH_RC:-0}" ;;
@@ -196,7 +199,7 @@ esac
 
     def test_installed_image_identity(self):
         env = self.deployment()
-        for ref in ('nodehub:' + VERSION, 'ghcr.io/mini3535/nodehub:' + VERSION, 'nodehub:0.1.5', 'nodehub:0.1.6', 'nodehub:0.1.7', 'nodehub:0.1.8', 'nodehub:0.1.9', 'ghcr.io/mini3535/nodehub:0.1.9', 'ghcr.io/mini3535/nodehub:latest'):
+        for ref in ('nodehub:' + VERSION, 'ghcr.io/mini3535/nodehub:' + VERSION, 'ghcr.io/mini3535/nodehub:' + VERSION + '-cloudflare', 'nodehub:0.1.5', 'nodehub:0.1.6', 'nodehub:0.1.7', 'nodehub:0.1.8', 'nodehub:0.1.9', 'ghcr.io/mini3535/nodehub:0.1.9', 'ghcr.io/mini3535/nodehub:latest'):
             out = self.install('--upgrade', IMAGE_REF=ref)
             self.assertIn('升级完成', out)
             self.assertIn('正在运行', self.install('--status', IMAGE_REF=ref))
@@ -266,7 +269,7 @@ esac
     def offline(self):
         bundle = runpy.run_path(str(ROOT/'scripts/archive.py'))['offline_bundle']
         name = 'nodehub-v' + VERSION
-        images = [self.root / f'{name}-linux-{arch}.docker.tar.gz' for arch in ('arm64', 'amd64')]
+        images = [self.root / f'{name}-linux-{arch}{suffix}.docker.tar.gz' for suffix in ('', '-cloudflare') for arch in ('arm64', 'amd64')]
         for file in images:
             file.write_bytes(b'fake image')
         with zipfile.ZipFile(bundle(self.root, name, images)) as package:
@@ -597,7 +600,7 @@ esac
 
     def automatic(self, method='http', host='panel.example.org:18443'):
         args = ['--tls', host, '--acme', method, '--email', 'owner+panel@example.org', '--accept-terms']
-        if method not in ('http', 'tls'):
+        if method not in ('http', 'tls','cloudflare-device'):
             path = self.root / 'dns.secret'
             path.write_text('API_TOKEN=test-fixture\n' if method == 'cloudflare' else 'ACCESS_KEY_ID=fixture\nACCESS_KEY_SECRET=test-fixture\n')
             path.chmod(0o600)
@@ -671,7 +674,7 @@ esac
         current = manifest.read_text()
         for previous_version in ('0.1.13', '0.1.14'):
             with self.subTest(version=previous_version):
-                previous = current.replace('nodehub:'+VERSION, 'nodehub:'+previous_version)
+                previous = release_manifest(previous_version).replace('    ports:\n','    ports:\n      - \"0.0.0.0:80:9080\"\n')
                 self.assertIn('0.0.0.0:80:9080', previous)
                 manifest.write_text(previous)
                 self.env.update(BINDING='0.0.0.0:18443', LIVE_SECURE='true', LISTEN='80 18443',
@@ -742,7 +745,7 @@ esac
         args = self.automatic('cloudflare')
         Path(args[-1]).chmod(0o644)
         self.assertIn('chmod 600', self.install(*args, rc=1))
-        answers = '3\npanel.example.org:18443\n1\n3\n1\nadmin@example.org\nyes\n\n'
+        answers = '3\npanel.example.org:18443\n1\n3\nt\nadmin@example.org\nyes\n\n'
         self.assertIn('已取消', self.install(answers=answers, rc=1))
         self.assertFalse(list(self.root.glob('.nodehub-tls.*')))
         self.assertFalse((self.root/'.env').exists())
@@ -766,7 +769,7 @@ esac
                 self.assertFalse(list(env.parent.glob('.nodehub-tls.*')))
 
     def test_cloudflare_template_and_default_port(self):
-        answers = '3\npanel.example.org\n1\n\n1\nadmin@example.org\nyes\n\nAPI_TOKEN=cf-test-value'
+        answers = '3\npanel.example.org\n1\n\nt\nadmin@example.org\nyes\n\nAPI_TOKEN=cf-test-value'
         out = self.install(answers=answers, LISTEN='80 443')
         self.assertNotIn('凭据文件路径', out)
         self.assertIn('https://panel.example.org:8443/', out)
@@ -790,7 +793,7 @@ esac
 
     def test_cloudflare_explicit_port_and_reuse(self):
         env = self.deployment()
-        answers = 'c\n3\npanel.example.org:15846\n1\n3\n1\nadmin@example.org\nyes\n\nfixture-cf'
+        answers = 'c\n3\npanel.example.org:15846\n1\n3\nt\nadmin@example.org\nyes\n\nfixture-cf'
         out = self.install(answers=answers, LISTEN='80 443')
         self.assertIn('默认不支持 HTTPS 端口 15846', out)
         self.assertIn('https://panel.example.org:15846/', out)
@@ -808,7 +811,7 @@ esac
         self.assertEqual(len(list(env.parent.glob('.nodehub-tls.*/dns.env'))), 1)
 
     def test_cloudflare_busy_port_and_invalid_token(self):
-        answers = '3\npanel.example.org\n1\n3\n1\nadmin@example.org\nyes\n\n'
+        answers = '3\npanel.example.org\n1\n3\nt\nadmin@example.org\nyes\n\n'
         out = self.install(answers=answers+'bad value', LISTEN='80 443 8443', rc=1)
         self.assertIn('[2053]', out)
         self.assertIn('令牌为空或包含空格', out)
@@ -833,10 +836,65 @@ esac
         self.assertIn('没有可沿用', out)
         self.assertNotIn('选择证书来源 [r]', out)
         self.assertEqual(env.read_bytes(), before)
-        out = self.install(answers='e\n6\n\n1\n3\n1\n\nyes\n', rc=1)
+        out = self.install(answers='e\n6\n\n1\n3\nt\n\nyes\n', rc=1)
         self.assertIn('已取消', out)
         self.assertEqual(env.read_bytes(), before)
         self.assertEqual(len(list(env.parent.glob('.nodehub-tls.*/dns.env'))), 1)
+
+    def test_browser_cloudflare_default_and_reuse(self):
+        env=self.deployment()
+        out=self.install(answers='c\n3\npanel.example.org\n1\n3\n1\nowner@example.org\nyes\n\n', LISTEN='80 443', STAGED_IMAGES='true')
+        self.assertIn('无需创建令牌或回到终端粘贴',out)
+        self.assertNotIn('输入 API_TOKEN',out)
+        self.assertIn('ACME_METHOD=cloudflare-device',env.read_text())
+        self.assertIn('NODEHUB_TLS_READ_ONLY=false',env.read_text())
+        self.assertIn('-cloudflare',(env.parent/'compose.yaml').read_text())
+        self.assertEqual(next(env.parent.glob('.nodehub-tls.*/dns.env')).read_text(),'BROWSER_AUTH=1\n')
+        trace=(self.root/'docker.trace').read_text()
+        self.assertIn(' pull',trace)
+        self.assertIn('-cloudflare-login -tls-name panel.example.org',trace)
+        self.assertNotIn('1888:',trace)
+        before=env.read_bytes()
+        self.env.update(BINDING='0.0.0.0:8443',LIVE_SECURE='true',IMAGE_REF='ghcr.io/mini3535/nodehub:'+VERSION+'-cloudflare',STAGED_IMAGES='true')
+        self.install('--upgrade')
+        self.assertEqual(env.read_bytes(),before)
+        self.assertEqual((self.root/'docker.trace').read_text().count('-cloudflare-login'),1)
+        out=self.install(answers='c\n3\npanel.example.org:2053\n')
+        self.assertNotIn('证书联系邮箱',out)
+        self.assertEqual((self.root/'docker.trace').read_text().count('-cloudflare-login'),1)
+        self.assertIn('NODEHUB_PORT=2053',env.read_text())
+
+    def test_browser_cloudflare_cancel_preserves_original(self):
+        env=self.deployment();before=env.read_bytes();manifest=(env.parent/'compose.yaml').read_bytes()
+        out=self.install('--reconfigure',*self.automatic('cloudflare-device','panel.example.org:8443'), LOGIN_RC='1', STAGED_IMAGES='true',rc=1)
+        self.assertIn('浏览器授权未完成',out)
+        self.assertEqual(env.read_bytes(),before)
+        self.assertEqual((env.parent/'compose.yaml').read_bytes(),manifest)
+        self.assertFalse(list(env.parent.glob('.nodehub-tls.*')))
+        self.assertNotIn(' up -d',(self.root/'docker.trace').read_text())
+
+    def test_browser_cloudflare_requires_new_image(self):
+        env=self.deployment();before=env.read_bytes()
+        out=self.install('--reconfigure',*self.automatic('cloudflare-device','panel.example.org:8443'),V='0.1.15',rc=1)
+        self.assertIn('nh --update',out)
+        self.assertEqual(env.read_bytes(),before)
+        self.install('--reconfigure',*self.automatic('cloudflare-device','panel.example.org:8443'),PULL_RC='1',STAGED_IMAGES='true',rc=1)
+        self.assertEqual(env.read_bytes(),before)
+        self.assertFalse(list(env.parent.glob('.nodehub-tls.*')))
+
+    def test_browser_cloudflare_offline_image_and_tamper(self):
+        script=self.offline()
+        self.install(script=script,answers='3\npanel.example.org\n1\n3\n1\nowner@example.org\nyes\n\n',LISTEN='80 443',STAGED_IMAGES='true')
+        self.assertIn('-cloudflare.docker.tar.gz',(self.root/'docker.trace').read_text())
+        self.assertNotIn(' pull',(self.root/'docker.trace').read_text())
+        env=self.root/'nodehub/.env'
+        manifest=env.parent/'compose.yaml'
+        self.env.update(EXISTING='abc',USERS='abc',ORIGINAL=str(manifest),VOLUME='nodehub_nodehub-data',LABELED='nodehub_nodehub-data',MOUNT='nodehub_nodehub-data:/data',NETWORK='nodehub_default',BINDING='0.0.0.0:8443',LIVE_SECURE='true',IMAGE_REF='nodehub:'+VERSION+'-cloudflare')
+        self.install('--reconfigure','--tls','panel.example.org:8443',*self.tls_files(),script=script,STAGED_IMAGES='true')
+        before=env.read_bytes()
+        next(script.parent.glob('*-arm64-cloudflare.docker.tar.gz')).write_bytes(b'tampered')
+        self.install('--reconfigure',*self.automatic('cloudflare-device','panel.example.org:8443'),script=script,STAGED_IMAGES='true',rc=1)
+        self.assertEqual(env.read_bytes(),before)
 
     def test_auto_first_failure_recovery(self):
         out = self.install(*self.automatic(), HEALTH_RC='1', rc=1)

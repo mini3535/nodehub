@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -161,6 +162,38 @@ func (z *fixtureZone) Do(req *http.Request) (*http.Response, error) {
 	raw, _ := json.Marshal(map[string]any{"result": result, "success": true})
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
 }
+func (z *fixtureZone) cli(_ context.Context, _ string, args ...string) ([]byte, error) {
+	z.Lock()
+	defer z.Unlock()
+	const zid = "11111111111111111111111111111111"
+	const rid = "22222222222222222222222222222222"
+	switch strings.Join(args[:min(3, len(args))], " ") {
+	case "zones list --name":
+		return json.Marshal([]map[string]string{{"id": zid, "name": "example.test"}})
+	case "dns records create":
+		if err := json.Unmarshal([]byte(args[len(args)-1]), &z.record); err != nil {
+			return nil, err
+		}
+		if z.record["type"] != "TXT" || z.record["name"] != "_acme-challenge.dns.example.test" {
+			return nil, errors.New("wrong browser TXT")
+		}
+		z.record["id"] = rid
+		z.updates++
+		return json.Marshal(z.record)
+	case "dns records list":
+		if z.record == nil {
+			return []byte("[]"), nil
+		}
+		return json.Marshal([]any{z.record})
+	default:
+		if strings.Join(args, " ") != "dns records delete "+rid+" --zone "+zid+" --force" {
+			return nil, errors.New("unexpected browser DNS operation")
+		}
+		z.record = nil
+		return json.Marshal(map[string]string{"id": rid})
+	}
+}
+
 func (z *fixtureZone) txt() string {
 	z.Lock()
 	defer z.Unlock()
@@ -245,44 +278,53 @@ func TestPebble(t *testing.T) {
 	if err != nil || !roots.AppendCertsFromPEM(ca) {
 		t.Fatal("test root missing", err)
 	}
-	t.Run("dns", func(t *testing.T) {
-		m := &certificateManager{dir: t.TempDir(), host: "dns.example.test", email: "admin@nodehub.test", ca: "https://localhost:14000/dir", roots: roots, method: "cloudflare"}
-		m.dnsFile = m.file("dns.env")
-		if err := os.WriteFile(m.dnsFile, []byte("API_TOKEN=local-test"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := m.start(); err != nil {
-			t.Fatal(err)
-		}
-		testListener(t, m, "127.0.0.1:0")
-		template, err := m.issuer()
-		if err != nil {
-			t.Fatal(err)
-		}
-		solver := template.DNS01Solver.(*certmagic.DNS01Solver)
-		solver.Resolvers = []string{packet.Addr().String()}
-		solver.PropagationTimeout = 5 * time.Second
-		solver.DNSProvider.(*cloudflare.Provider).HTTPClient = zone
-		for _, force := range []bool{false, true} {
-			raw, err := m.obtainWithIssuer(t.Context(), force, template)
+	for _, scenario := range []string{"dns", "dns-browser"} {
+		t.Run(scenario, func(t *testing.T) {
+			zone.Lock()
+			zone.record = nil
+			zone.updates = 0
+			zone.Unlock()
+			m := &certificateManager{dir: t.TempDir(), host: "dns.example.test", email: "admin@nodehub.test", ca: "https://localhost:14000/dir", roots: roots, method: "cloudflare"}
+			m.dnsFile = m.file("dns.env")
+			if err := os.WriteFile(m.dnsFile, []byte("API_TOKEN=local-test"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.start(); err != nil {
+				t.Fatal(err)
+			}
+			testListener(t, m, "127.0.0.1:0")
+			template, err := m.issuer()
 			if err != nil {
 				t.Fatal(err)
 			}
-			pair, err := verifiedPair(raw, m.host, roots)
-			if err != nil {
-				t.Fatal(err)
+			solver := template.DNS01Solver.(*certmagic.DNS01Solver)
+			solver.Resolvers = []string{packet.Addr().String()}
+			solver.PropagationTimeout = 5 * time.Second
+			solver.DNSProvider.(*cloudflare.Provider).HTTPClient = zone
+			if scenario == "dns-browser" {
+				solver.DNSProvider = &cloudflareDeviceProvider{host: m.host, run: zone.cli}
 			}
-			if err := m.activate(pair, raw); err != nil {
-				t.Fatal(err)
+			for _, force := range []bool{false, true} {
+				raw, err := m.obtainWithIssuer(t.Context(), force, template)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pair, err := verifiedPair(raw, m.host, roots)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := m.activate(pair, raw); err != nil {
+					t.Fatal(err)
+				}
+				if zone.txt() != "" {
+					t.Fatal("challenge TXT was not removed")
+				}
 			}
-			if zone.txt() != "" {
-				t.Fatal("challenge TXT was not removed")
+			if zone.updates != 2 {
+				t.Fatal("missing DNS validation")
 			}
-		}
-		if zone.updates != 2 {
-			t.Fatal("missing DNS validation")
-		}
-	})
+		})
+	}
 	for _, scenario := range []string{"http", "tls", "shared"} {
 		t.Run(scenario, func(t *testing.T) {
 			method := scenario

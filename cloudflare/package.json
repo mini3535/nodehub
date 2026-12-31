@@ -1,0 +1,6 @@
+{
+  "name": "nodehub-cloudflare-runtime",
+  "private": true,
+  "version": "0.1.16",
+  "dependencies": { "cf": "1.4.0" }
+}

@@ -31,7 +31,7 @@
 
 | 遇到的情况 | 处理方法 |
 | --- | --- |
-| 没有面板 | 先下载配置文件或复制节点分享链接。长期订阅需要[部署面板](https://github.com/mini3535/nodehub/blob/v0.1.15/docs/DEPLOY.md) |
+| 没有面板 | 先下载配置文件或复制节点分享链接。长期订阅需要[部署面板](https://github.com/mini3535/nodehub/blob/v0.1.16/docs/DEPLOY.md) |
 | 打开面板却没有带入节点 | 核对目标网址和端口，确认版本至少为 v0.1.14，允许新窗口。原网页需要一直打开。旧版可直接在面板粘贴「复制节点链接」的内容 |
 | 只用 HTTP 访问服务器，或浏览器限制跨窗口通信 | 在自己的面板直接粘贴节点并生成订阅。远程操作建议先启用 HTTPS。跨窗口传递只允许 HTTPS 或本机回环地址 |
 | 登录后没有收到节点 | 使用正式实例的管理员账号。演示和普通订阅账号不能接收。等待登录超过 3 分钟、取消或更改输入后，请重新确认发送 |
@@ -93,11 +93,11 @@ chmod 600 nodehub-probe.yaml
 docker compose -f nodehub-probe.yaml up -d
 ```
 
-离线机器先按[离线部署说明](DEPLOY.md#docker-离线安装包)载入对应架构的镜像，将探针 YAML 的 `image` 改为 `nodehub:0.1.15`。容器显示的是运行环境可见的 CPU、内存、运行时间及容器根文件系统所在磁盘用量。如要查看宿主机根目录分区，请使用主机上的 Linux 程序。
+离线机器先按[离线部署说明](DEPLOY.md#docker-离线安装包)载入对应架构的镜像，将探针 YAML 的 `image` 改为 `nodehub:0.1.16`。容器显示的是运行环境可见的 CPU、内存、运行时间及容器根文件系统所在磁盘用量。如要查看宿主机根目录分区，请使用主机上的 Linux 程序。
 
 ### 用 Linux 程序
 
-下载[对应架构的 Linux 发行包](https://github.com/mini3535/nodehub/releases/tag/v0.1.15)，解压，将「Linux 程序」页下载的 `probe.json` 放在程序旁。以普通用户启动，长时间运行可交给系统服务管理器。
+下载[对应架构的 Linux 发行包](https://github.com/mini3535/nodehub/releases/tag/v0.1.16)，解压，将「Linux 程序」页下载的 `probe.json` 放在程序旁。以普通用户启动，长时间运行可交给系统服务管理器。
 
 ```sh
 chmod 600 probe.json
@@ -114,4 +114,4 @@ chmod 600 probe.json
 
 先[备份数据库和主密钥](BACKUP.md)，再在 Linux 服务器运行 `nh`，选择 `u` [保留原入口升级](DEPLOY.md#升级现有部署)。继续打开原域名或 IP 和端口，用 `admin` 与原密码登录。旧设备链接沿用原授权。离线恢复备份的默认行为不同，会撤销设备链接、停用订阅用户并清除探针授权和采样。
 
-截图使用虚构节点和测试数据。测试覆盖浏览器操作、Mihomo 与 Clash Verge Rev 内核加载、sing-box 配置检查和 Linux 探针上报。没有使用真实代理线路或实体 OpenClash 路由器测试。可查看[验证记录](https://github.com/mini3535/nodehub/blob/v0.1.15/docs/VALIDATION.md)。
+截图使用虚构节点和测试数据。测试覆盖浏览器操作、Mihomo 与 Clash Verge Rev 内核加载、sing-box 配置检查和 Linux 探针上报。没有使用真实代理线路或实体 OpenClash 路由器测试。可查看[验证记录](https://github.com/mini3535/nodehub/blob/v0.1.16/docs/VALIDATION.md)。

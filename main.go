@@ -41,6 +41,7 @@ func run() error {
 	tlsName := flag.String("tls-name", env("TLS_HOSTNAME", ""), "独立 HTTPS 证书对应的域名或 IP")
 	certAction := flag.String("cert-action", "", "查看证书或请求检查、续期、暂停和告警配置")
 	prepareDNSFile := flag.String("prepare-dns", "", "安装器专用，检查 DNS 凭据并限制权限")
+	loginCloudflare := flag.Bool("cloudflare-login", false, "安装器专用，打开 Cloudflare 官方设备授权并保存登录")
 	checkDNSFile := flag.String("check-dns", "", "安装器专用，以服务用户检查挂载的 DNS 凭据")
 	checkTLS := flag.Bool("check-tls", false, "检查证书、私钥、访问地址和有效期后退出")
 	prepareTLS := flag.Bool("prepare-tls", false, "安装器专用，校验证书并设置容器服务用户权限")
@@ -87,6 +88,13 @@ func run() error {
 	host, port, err := net.SplitHostPort(*addr)
 	if err != nil || port == "" {
 		return errors.New("请使用 host:port 或端口号")
+	}
+	if *loginCloudflare {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		ctx, timeout := context.WithTimeout(ctx, 6*time.Minute)
+		defer timeout()
+		return cloudflareLogin(ctx, *tlsName)
 	}
 	if *prepareDNSFile != "" {
 		return prepareDNS(*prepareDNSFile)

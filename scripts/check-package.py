@@ -13,6 +13,7 @@ def verify(out: Path, version: str) -> None:
     targets = ("darwin-arm64", "linux-amd64", "linux-arm64")
     expected = {f"{name}-{target}.tar.gz" for target in targets}
     expected.update(f"{name}-{target}.docker.tar.gz" for target in targets if target.startswith("linux-"))
+    expected.update(f"{name}-linux-{cpu}-cloudflare.docker.tar.gz" for cpu in ("amd64", "arm64"))
     expected.update((f"{name}-docker.zip", f"{name}-source.zip", "compose.yaml", "compose.ghcr.yaml", "Caddyfile.panel", "install-online.sh"))
     entries = (out / "SHA256SUMS").read_text().splitlines()
     if {f.name for f in out.iterdir()} != expected | {"SHA256SUMS"} or len(entries) != len(expected):
@@ -64,7 +65,7 @@ def verify(out: Path, version: str) -> None:
             if not binary.mode & stat.S_IXUSR or not binary.size:
                 raise ValueError(f"Missing executable for {target}")
             files = ["README.md", "LICENSE", "SECURITY.md", "THIRD_PARTY_NOTICES.txt", "CHANGELOG.md"]
-            files += [path for path in tracked if path.startswith(("docs/", "deploy/", "examples/"))]
+            files += [path for path in tracked if path.startswith(("docs/", "deploy/", "examples/", "cloudflare/"))]
             if target.startswith("linux-"):
                 files += ["compose.yaml", ".env.example"]
             for path in files:

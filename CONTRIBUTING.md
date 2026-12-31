@@ -54,9 +54,9 @@ go run ./scripts/loadcheck -bin ./bin/nodehub -idle 5m
 
 修改服务器菜单时只需编辑 `scripts/install-online.sh`。运行 `python3 scripts/check-online.py -v` 检查交互、升级、端口和离线包。打包时只切换镜像来源，`scripts/check-package.py` 会逐字核对其余代码是否一致。
 
-在仓库根目录运行 `./scripts/release.sh`。默认输出目录为 `.release`，也可以把空目录路径作为第一个参数传入。设置 `BROWSER_TEST=1` 可同时执行浏览器测试。设置 `DOCKER_IMAGES=1` 后使用 Docker Buildx 导出两种离线镜像与整合安装包，不会修改本地镜像标签或推送到镜像仓库。新增源码路径时请同步更新 `scripts/archive.py` 的打包清单。
+在仓库根目录运行 `./scripts/release.sh`。默认输出目录为 `.release`，也可以把空目录路径作为第一个参数传入。设置 `BROWSER_TEST=1` 可同时执行浏览器测试。设置 `DOCKER_IMAGES=1` 后使用 Docker Buildx 导出标准版与浏览器授权版各双架构镜像与整合安装包，不会修改本地镜像标签或推送到镜像仓库。新增源码路径时请同步更新 `scripts/archive.py` 的打包清单。
 
-GitHub Actions 在主分支测试通过后更新 Pages。手动运行 `build-and-test` 会额外生成并检查发行包，归档可从该次运行的 `release-files` 下载。推送与程序版本匹配的 `v主版本.次版本.修订号` 标签会在测试通过后将同两份镜像发布到 GHCR。只给镜像发布任务授予包写入权限。发行前核对 `SHA256SUMS`，再将本次标签构建的完整文件集上传到对应的 GitHub Release。
+GitHub Actions 在主分支测试通过后更新 Pages。手动运行 `build-and-test` 会额外生成并检查发行包，归档可从该次运行的 `release-files` 下载。推送与程序版本匹配的 `v主版本.次版本.修订号` 标签会在测试通过后将同四份镜像发布到 GHCR。只给镜像发布任务授予包写入权限。发行前核对 `SHA256SUMS`，再将本次标签构建的完整文件集上传到对应的 GitHub Release。
 
 修改依赖时更新锁文件和 `THIRD_PARTY_NOTICES.txt`。提交前补充字段校验、数据迁移或回退的测试，核对兼容性说明。不要把未实测的客户端或系统标记为通过。
 
@@ -71,3 +71,7 @@ GOBIN="$work" go install "github.com/letsencrypt/pebble/v2/cmd/pebble@$version"
 export PEBBLE_ROOT="$(go env GOMODCACHE)/github.com/letsencrypt/pebble/v2@$version"
 NODEHUB_PEBBLE="$work/pebble" go test -race -count=1 -run '^TestPebble$' .
 ```
+
+## Cloudflare 官方 CLI 回归
+
+在 cloudflare 目录运行 npm ci --omit=dev --omit=optional --ignore-scripts，然后在仓库根目录运行 python3 scripts/check-cloudflare.py。测试以网络替身覆盖固定版本官方 CLI 的设备授权、保存、刷新、TXT 操作和撤销，使用虚构凭据。测试将两个版本的 Undici 全局分发器固定到替身，未知请求会失败，不需要云账号。Go 测试覆盖域名范围、环境隔离与授权链接预填，Pebble 的 dns-browser 用例检查新提供器的实际签发与强制续期。

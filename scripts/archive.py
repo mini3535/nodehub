@@ -39,6 +39,7 @@ def bundle(out: Path, version: str) -> None:
     patterns = [
         "*.go", "*.sh", "go.mod", "go.sum", "*.md", "LICENSE", "THIRD_PARTY_NOTICES.txt",
         ".dockerignore", ".gitignore", ".env.example", ".github/workflows/*.yml",
+        "cloudflare/package*.json", "cloudflare/Dockerfile", "cloudflare/README.md",
         "Dockerfile", "compose.yaml", "deploy/Dockerfile.release", "deploy/compose.ghcr.yaml", "deploy/nodehub.service",
         "deploy/Caddyfile", "deploy/Caddyfile.panel", "deploy/data/.keep", "docs/*.md", "docs/images/*.png",
         "examples/nodes.yaml", "internal/**/*.go", "cmd/browser/*.go", "scripts/*.sh", "scripts/*.py", "scripts/*.command",
@@ -55,7 +56,7 @@ def bundle(out: Path, version: str) -> None:
             archive.write(entry, Path(name) / entry)
     platforms = ("darwin-arm64", "linux-amd64", "linux-arm64")
     artifacts = [out / f"{name}-{target}.tar.gz" for target in platforms]
-    images = [out / f"{name}-linux-{cpu}.docker.tar.gz" for cpu in ("amd64", "arm64")]
+    images = [out / f"{name}-linux-{cpu}{suffix}.docker.tar.gz" for suffix in ("", "-cloudflare") for cpu in ("amd64", "arm64")]
     if any(image.exists() for image in images):
         artifacts.extend(images)
         artifacts.append(offline_bundle(out, name, images))

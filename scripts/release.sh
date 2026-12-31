@@ -31,19 +31,25 @@ for target in linux-amd64 linux-arm64 darwin-arm64; do
     cp LICENSE THIRD_PARTY_NOTICES.txt README.md SECURITY.md CONTRIBUTING.md CHANGELOG.md "$dir/"
     cp -R docs examples "$dir/"
     cp -R deploy "$dir/"
+    mkdir -p "$dir/cloudflare"
+    cp cloudflare/package.json cloudflare/package-lock.json cloudflare/Dockerfile cloudflare/README.md "$dir/cloudflare/"
     if [ "${target%-*}" = darwin ]; then
         cp scripts/start-demo.command "$dir/"
     fi
     if [ "${target%-*}" = linux ]; then
         cp deploy/Dockerfile.release "$dir/Dockerfile"
         cp .env.example compose.yaml "$dir/"
-        printf '%s\n' '**' '!LICENSE' '!THIRD_PARTY_NOTICES.txt' '!nodehub' '!deploy/' '!deploy/data/' '!deploy/data/.keep' >"$dir/.dockerignore"
+        printf '%s\n' '**' '!LICENSE' '!THIRD_PARTY_NOTICES.txt' '!nodehub' '!deploy/' '!deploy/data/' '!deploy/data/.keep' '!cloudflare/' '!cloudflare/**' >"$dir/.dockerignore"
         if [ "${DOCKER_IMAGES:-0}" = 1 ]; then
             # Export each platform separately without replacing a local image.
             docker buildx build --network=none --platform "linux/${target#*-}" \
                 --label "org.opencontainers.image.version=$version" \
                 --output "type=docker,dest=$stage/image.tar" -t "nodehub:$version" "$dir"
             gzip -n -c "$stage/image.tar" >"$out/$name.docker.tar.gz"
+            docker buildx build --platform "linux/${target#*-}" \
+                --label "org.opencontainers.image.version=$version" --file "$dir/cloudflare/Dockerfile" \
+                --output "type=docker,dest=$stage/cloudflare.tar" -t "nodehub:$version-cloudflare" "$dir"
+            gzip -n -c "$stage/cloudflare.tar" >"$out/$name-cloudflare.docker.tar.gz"
         fi
     fi
     tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
