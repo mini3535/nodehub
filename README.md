@@ -2,9 +2,9 @@
 
 把自建节点转换为 Clash Verge Rev、OpenClash 等客户端可用的配置，或为每台设备生成能单独撤销的订阅链接。自托管版还能监控 Linux 主机、编排多跳链路，给家人或团队成员分配各自的订阅。
 
-**v0.1.14** · 中文界面 · 单管理员与独立订阅用户 · Go 单进程 · SQLite · Apache-2.0
+**v0.1.15** · 中文界面 · 单管理员与独立订阅用户 · Go 单进程 · SQLite · Apache-2.0
 
-[在线转换](https://mini3535.github.io/nodehub/#subscribe) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.14/nodehub-v0.1.14-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
+[在线转换](https://mini3535.github.io/nodehub/#subscribe) · [Docker 离线安装包](https://github.com/mini3535/nodehub/releases/download/v0.1.15/nodehub-v0.1.15-docker.zip) · [全部下载](https://github.com/mini3535/nodehub/releases/latest) · [部署指南](docs/DEPLOY.md)
 
 | 想要做什么 | 选择 |
 | --- | --- |
@@ -41,7 +41,9 @@ sh ~/nodehub-install.sh
 | 3 · 独立 HTTPS 端口 | `https://panel.example.org:18443/` | 自动申请并续期，或使用已有证书。支持自选端口 |
 | 4 · 免自有域名 HTTPS | `https://设备名.网络名.ts.net:8443/` | 自己的 Tailscale 账号，完成设备登录和 Funnel 授权 |
 
-**已有域名但没有证书**，选 `3 → 1` 自动申请。80 和 443 都被占用时，验证方式选 `3`，通过 Cloudflare、阿里云 DNS、腾讯云 DNSPod 或华为云 DNS 验证，面板可用 `18443` 等空闲端口。已有反代可直接选 `2`。向导检测常用端口和现有反代，保留其他网站。详见[选择入口与证书](docs/DEPLOY.md#选择-3-使用独立-https-端口)。
+**想免填 DNS 令牌**，能在宝塔、1Panel、Nginx 或 Caddy 配置 HTTPS 站点时，选 `2`。独立端口也可选 `3 → 2` 导入已有证书，或选 `3 → 1`，通过公网可直达的空闲 80 或 443 自动签发。
+
+**80、443 都被占用，且需要独立自动签发**，选 `3 → 1 → 3`，通过 Cloudflare、阿里云 DNS、腾讯云 DNSPod 或华为云 DNS 验证。选 Cloudflare 可用[权限模板和端口说明](docs/DEPLOY.md#cloudflare-首次授权)。开启橙云时优先使用空闲的 `8443` 等受支持端口。正常升级与续期沿用已保存的授权。
 
 **安装完成**后，在浏览器打开显示的网址。首次设置运行 `nh` 选 `k` 查看一次性密钥，在网页设置管理员密码。已有管理员使用 `admin` 和原密码。HTTP 会明文传输登录信息和配置，请限制来源或选择 HTTPS。
 
@@ -104,7 +106,7 @@ sh ~/nodehub-install.sh
 
 ## 当前范围
 
-| 功能 | v0.1.14 |
+| 功能 | v0.1.15 |
 | --- | --- |
 | 转换 | Mihomo 完整配置、仅节点 Provider、sing-box JSON、逐行分享链接和通用 Base64 |
 | 节点库 | VLESS、VMess、Trojan、AnyTLS、Shadowsocks、SOCKS5、Hysteria2、TUIC 的常用参数。支持卡片、列表、拖动排序、标签、分组、批量管理和本地字段检查 |

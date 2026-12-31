@@ -1,7 +1,7 @@
 name: nodehub
 services:
   nodehub:
-    image: nodehub:0.1.14
+    image: nodehub:0.1.15
     build: .
     restart: unless-stopped
     ports:

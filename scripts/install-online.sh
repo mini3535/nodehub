@@ -2,12 +2,12 @@
 # Install or upgrade one NodeHub instance on a Linux server with local Docker.
 set -eu
 
-version=0.1.14
+version=0.1.15
 # The ZIP build changes only the image source. Both editions use this menu.
 offline=false
 bundle=
-compose_sha256=250b3cc4c20de4fdcc9cb2e3161b8562b3e80e7af308e0d566b98316dedf25fb
-offline_sha256=b4db3fb41df63bcd8971ea5c5197465da77d5fdb91a699e8d4623c822b1c3e74
+compose_sha256=856e2c875602515cce4ef1978cc0a26a5a1a71f687234890419e02140f3b8bd9
+offline_sha256=b40706cb92922ed1281dbd7acb562800650d746e405d3c99dc29dabaf6cb9a3f
 project=nodehub
 mode=
 host=
@@ -235,6 +235,16 @@ resolve_dns() {
     LC_ALL=C ls -ldn "$dns_file" | awk 'NR==1 && substr($1,5,6)=="------" {ok=1} END {exit !ok}' ||
         fail 'DNS 凭据应仅允许所有者读取，请先设置文件权限 chmod 600。'
 }
+# Cloudflare account token template. Zone Read and DNS Write only. Leave
+# resource selection to the owner, without sending hostnames to a third party.
+cloudflare_guide() {
+    printf '%s\n' '' 'Cloudflare · 首次授权，升级和自动续期沿用这份令牌' \
+        '打开下面的官方链接，选择账号，确认「区域读取」和「DNS 编辑」。' \
+        'https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&name=NodeHub%20DNS' \
+        "资源只选 $host 所在的区域，核对后创建令牌。不要选所有区域。" \
+        '若无法使用模板，可在个人资料 → API 令牌中按上述权限创建。' \
+        '只粘贴令牌本身，无需 API_TOKEN= 前缀。不要使用全局 API 密钥。' >&2
+}
 # Keep secrets out of command arguments, exported variables and terminal history.
 # The subshell owns its TTY cleanup, leaving the installation rollback trap intact.
 write_dns_credentials() (
@@ -244,11 +254,18 @@ write_dns_credentials() (
     trap 'stty "$tty_state"; printf "\n" >&2' EXIT
     trap 'exit 1' INT TERM HUP
     stty -echo || exit 1
-    if [ "$acme" = cloudflare ]; then fields=API_TOKEN; else fields='ACCESS_KEY_ID ACCESS_KEY_SECRET'; fi
+    if [ "$acme" = cloudflare ]; then
+        fields=API_TOKEN
+        cloudflare_guide
+    else fields='ACCESS_KEY_ID ACCESS_KEY_SECRET'; fi
     for field in $fields; do
         printf '输入 %s 的值（不回显，留空取消）。 ' "$field" >&2
         IFS= read -r secret_value && [ -n "$secret_value" ] || fail '已取消。'
         printf '\n' >&2
+        if [ "$field" = API_TOKEN ]; then
+            secret_value=${secret_value#API_TOKEN=}
+            case "$secret_value" in ''|*[[:space:]]*) fail '令牌为空或包含空格，请重新复制。' ;; esac
+        fi
         printf '%s=%s\n' "$field" "$secret_value"
     done
 )
@@ -312,6 +329,12 @@ official_manifest() {
     digest=$(sha256sum "$1") || return 1
     case "${digest%% *}" in
         "$compose_sha256"|"$offline_sha256"|\
+        b4db3fb41df63bcd8971ea5c5197465da77d5fdb91a699e8d4623c822b1c3e74|\
+        250b3cc4c20de4fdcc9cb2e3161b8562b3e80e7af308e0d566b98316dedf25fb|\
+        7059a630b9020bb3b69f9ecc23ede3aa4c48366fd330d972750fdf2452f2daff|\
+        139df56782e87167a060803f1c823b446120f2349ac41a4f7ff798ec09c75247|\
+        8381100a860377a16f04f9c746be2596b36e21e4673f1d1189cc853aff1f6d72|\
+        632c187b8c79d8610df7ce81a75cc648543dd18e5783aa3ba82ba45098c0580b|\
         49d11d2131670f3a6a8ee413c6ec9507cfc274b0744f686f98b373a8c803600f|\
         8a507b87e63c83cf9ac061bb96c94104e89c703f9d285a8e2050edfab5865987|\
         d3cb5a188c9cba024362eb06cb6fce5e0fe889719d8410cd8732207f7066d97e|\
@@ -481,6 +504,17 @@ port_taken() {
             }
         } END {exit !found}'
 }
+# The DNS provider does not tell us whether the record is proxied. Suggest
+# a compatible port, but keep custom ports available for DNS-only records.
+# https://developers.cloudflare.com/fundamentals/reference/network-ports/
+cloudflare_ports='443 8443 2053 2083 2087 2096'
+cloudflare_port_supported() {
+    case " $cloudflare_ports " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+cloudflare_port_hint() {
+    printf '如果开启了 Cloudflare 代理（橙云），默认不支持 HTTPS 端口 %s。\n' "$1" >&2
+    printf '橙云可用 %s。仅 DNS 解析（灰云）可用自选端口，请确认允许直连。\n' "$cloudflare_ports" >&2
+}
 check_port() {
     valid_port "$port" || { printf '%s\n' '端口必须为 1 到 65535 的整数。' >&2; return 1; }
     if { [ "$mode" = domain ] && [ "$port" = "$https_port" ]; } ||
@@ -514,8 +548,16 @@ choose_port() {
     fi
     port_mode=$mode
     if [ "$mode" = keep ]; then port_mode=$previous_mode; fi
+    if [ "$acme" = cloudflare ]; then
+        if [ "$previous_mode" != tls ] || [ "$suggested" != "$previous_port" ]; then
+            for candidate in $cloudflare_ports; do
+                if ! port_taken "$candidate"; then suggested=$candidate; break; fi
+            done
+        fi
+        printf 'Cloudflare 橙云支持的 HTTPS 端口为 %s。灰云可自选。\n' "$cloudflare_ports" >&2
+    fi
     case "$port_mode" in
-        tls) label='独立 HTTPS 的浏览器端口（例如 18443）' ;;
+        tls) label='独立 HTTPS 的浏览器端口' ;;
         ip|direct) label='浏览器直连端口（例如 8969）' ;;
         domain) label='NodeHub 本机端口，供反代连接' ;;
         *) label='NodeHub 本机端口' ;;
@@ -524,6 +566,19 @@ choose_port() {
         ask "$label [$suggested]，输入 q 取消。 "
         port=${answer:-$suggested}
         if check_port; then return; fi
+    done
+}
+review_cloudflare_port() {
+    while ! cloudflare_port_supported "$port"; do
+        cloudflare_port_hint "$port"
+        if [ "$interactive" = false ]; then return; fi
+        custom_port=$port
+        while :; do
+            ask "回车保留 $custom_port，或输入新端口。 "
+            port=${answer:-$custom_port}
+            if [ "$port" = "$custom_port" ]; then return; fi
+            if check_port; then break; fi
+        done
     done
 }
 https_origin() {
@@ -637,12 +692,22 @@ recommend_access() {
     recommended=3
     if [ -n "$proxies" ]; then
         recommended=2
-        printf '检测到 %s，可复用 HTTPS 站点，推荐选 2。\n' "$proxies" >&2
+        printf '检测到 %s。能为面板设置 HTTPS 站点时，推荐选 2，免填 DNS 令牌。\n' "$proxies" >&2
     elif port_taken 80 && port_taken 443; then
-        printf '%s\n' '推荐选 3，用 DNS 验证或自备证书，浏览器可用 18443 等空闲端口。' >&2
+        printf '%s\n' '80、443 都在使用。能管理现有 HTTPS 站点可选 2，免填 DNS 令牌。' \
+            '需要独立端口选 3，可导入已有证书。让 NodeHub 通过 DNS 自动签发时才需要授权。' >&2
     else
         printf '%s\n' '有公网域名推荐选 3 自动申请证书。仅供本机测试可选 1。' >&2
     fi
+}
+# An existing HTTPS site can serve the same hostname. Its public listener
+# is independent of the standalone port the user may have typed earlier.
+switch_to_proxy() {
+    valid_domain "$host" || return 1
+    mode=domain; acme=; email=; prompt_dns=false; dns_file=; tls_dir=
+    https_set=false; https_port=443
+    if [ "$previous_mode" = domain ] && [ "$previous_host" = "$host" ]; then https_port=$previous_https; fi
+    printf '沿用 %s，由已有站点提供证书。请在该站点设置反代，NodeHub 不会修改原站点。\n' "$host" >&2
 }
 find_certificate() {
     suggested_cert=; suggested_key=
@@ -659,13 +724,24 @@ choose_certificate() {
     default_cert=1
     if valid_ipv4 "$host"; then default_cert=2; fi
     if [ "$previous_mode" = tls ] && [ "$previous_host" = "$host" ] && [ -z "$previous_acme" ]; then default_cert=2; fi
+    if [ "$previous_mode" = tls ] && [ "$previous_host" = "$host" ] && [ "$previous_acme" = cloudflare ] &&
+        [ -d "$previous_tls_dir" ] && [ ! -L "$previous_tls_dir" ]; then default_cert=r; fi
     while :; do
-        printf '%s\n' '' '独立 HTTPS · 证书来源' \
-            '  1. 自动申请免费证书 · 公网域名，自动续期和热加载' \
-            '  2. 已有证书和私钥 · 支持含 IP 地址的证书，自动热加载' '  0. 返回访问方式' >&2
+        printf '%s\n' '' '独立 HTTPS · 证书来源' >&2
+        if [ "$default_cert" = r ]; then printf '%s\n' '  r. 沿用此域名的 Cloudflare 授权和证书 · 换令牌选 1' >&2; fi
+        printf '%s\n' '  1. 自动申请免费证书 · 公网域名，自动续期和热加载' \
+            '  2. 已有证书和私钥 · 免填 DNS 令牌，支持含 IP 地址的证书' >&2
+        if valid_domain "$host"; then printf '%s\n' '  p. 改用已有 HTTPS 站点 · 保留域名，免填令牌' >&2; fi
+        printf '%s\n' '  0. 返回访问方式' >&2
         ask "选择证书来源 [$default_cert]。 "
         case "${answer:-$default_cert}" in
             0) return 1 ;;
+            r) if [ "$default_cert" = r ]; then
+                   acme=$previous_acme; email=$previous_email; tls_dir=$previous_tls_dir
+                   return 0
+               fi
+               printf '%s\n' '此域名没有可沿用的 Cloudflare 授权。' >&2 ;;
+            p) if switch_to_proxy; then return 0; fi; printf '%s\n' '已有 HTTPS 反代需要域名。' >&2 ;;
             1) if valid_domain "$host"; then break; fi; printf '%s\n' '自动申请需要公网域名。' >&2 ;;
             2)
                 find_certificate
@@ -676,25 +752,33 @@ choose_certificate() {
                 [ -n "$tls_cert_source$tls_key_source" ] || fail '独立 HTTPS 需要证书和私钥。'
                 resolve_certificate_sources
                 return 0 ;;
-            *) printf '%s\n' '请选择 1、2 或 0。' >&2 ;;
+            *) printf '%s\n' '请选择菜单中列出的选项。' >&2 ;;
         esac
     done
     recommended_challenge=1
     if port_taken 80; then recommended_challenge=2; if port_taken 443; then recommended_challenge=3; fi; fi
     printf '%s\n' '' '请选择域名验证方式，续期时也需要这些条件。' \
-        '  1. HTTP 验证 · 公网 TCP 80 直达本机' \
-        '  2. TLS 验证 · 公网 TCP 443 直达本机，可与本面板共用' \
-        '  3. DNS 验证 · 无需占用 80、443，需要 DNS 服务商的 API 授权' '  0. 返回访问方式' >&2
+        '  1. HTTP 验证 · 公网 TCP 80 直达本机，免填令牌' \
+        '  2. TLS 验证 · 公网 TCP 443 直达本机，免填令牌' \
+        '  3. DNS 验证 · 无需占用 80、443，首次需要 DNS 授权' \
+        '  p. 改用已有 HTTPS 站点，免填令牌    0. 返回访问方式' >&2
     while :; do
         ask "验证方式 [$recommended_challenge]。 "
         case "${answer:-$recommended_challenge}" in
             1) if ! port_taken 80; then acme=http; break; fi; printf '%s\n' '80 已被占用，请改选 TLS 或 DNS 验证。' >&2 ;;
             2) if ! port_taken 443; then acme=tls; break; fi; printf '%s\n' '443 已被占用，请改选 HTTP 或 DNS 验证。' >&2 ;;
             3)
-                printf '%s\n' '  1. Cloudflare    2. 阿里云 DNS    3. 腾讯云 DNSPod    4. 华为云 DNS' >&2
+                printf '%s\n' '  1. Cloudflare    2. 阿里云 DNS    3. 腾讯云 DNSPod    4. 华为云 DNS' \
+                    '  f. 使用 Cloudflare 凭据文件    p. 改用已有 HTTPS 站点，免填令牌' >&2
                 ask '选择 DNS 服务商，输入 0 返回。 '
                 case "$answer" in
-                    1) acme=cloudflare; printf '%s\n' '文件只需一行 API_TOKEN=令牌' >&2 ;;
+                    1)
+                        acme=cloudflare; prompt_dns=true
+                        printf '%s\n' '最后一步会显示 Cloudflare 权限模板链接，再粘贴一次令牌即可。' \
+                            '想免填令牌，可在下一步输入 p，改用已有 HTTPS 站点。' >&2
+                        break ;;
+                    f) acme=cloudflare; printf '%s\n' '文件只需一行 API_TOKEN=令牌' >&2 ;;
+                    p) switch_to_proxy; return 0 ;;
                     2) acme=alidns ;;
                     3) acme=tencentcloud ;;
                     4) acme=huaweicloud ;;
@@ -706,12 +790,14 @@ choose_certificate() {
                 ask '服务器上的凭据文件路径 [回车后在向导中隐藏输入]。 '
                 if [ -n "$answer" ]; then dns_file=$answer; resolve_dns; else prompt_dns=true; fi
                 break ;;
+            p) switch_to_proxy; return 0 ;;
             0) return 1 ;;
-            *) printf '%s\n' '请选择 1、2、3 或 0。' >&2 ;;
+            *) printf '%s\n' '请选择 1、2、3、p 或 0。' >&2 ;;
         esac
     done
     while :; do
         ask "证书联系邮箱${previous_email:+ [$previous_email]}。 "
+        if [ "$answer" = p ]; then switch_to_proxy; return 0; fi
         email=${answer:-$previous_email}
         if valid_email "$email"; then break; fi
         printf '%s\n' '请输入有效邮箱。' >&2
@@ -850,7 +936,7 @@ access_menu() {
             printf '%s\n' '' '选择浏览器访问方式' \
                 '  1. IP 或域名 + HTTP 端口 · 仅本机或可信内网，明文访问' \
                 '     http://192.168.1.10:8787' \
-                '  2. 已有 HTTPS 反代 · 宝塔、1Panel、Nginx 或 Caddy' \
+                '  2. 已有 HTTPS 反代 · 免填令牌，宝塔、1Panel、Nginx 或 Caddy' \
                 '     https://panel.example.org' \
                 '  3. 独立 HTTPS 端口 · 自动申请并续期，或使用已有证书' \
                 '     https://panel.example.org:18443' \
@@ -884,6 +970,10 @@ access_menu() {
             if normalize_domain; then break; fi
             printf '%s\n' '可填写 https://panel.example.org:8443/，只支持根路径。' >&2
         done
+        if [ "$mode" = tls ] && ! choose_certificate; then
+            mode=; host=; https_set=false; https_port=443; acme=; email=; dns_file=; prompt_dns=false
+            continue
+        fi
         if [ "$mode" = domain ] && [ "$https_set" = false ]; then
             while :; do
                 ask "浏览器 HTTPS 端口 [$https_port]。 "
@@ -891,8 +981,7 @@ access_menu() {
                 printf '%s\n' '端口必须为 1 到 65535 的整数。' >&2
             done
         fi
-        if [ "$mode" = domain ] || choose_certificate; then break; fi
-        mode=; host=; https_set=false; https_port=443; acme=; email=; dns_file=; prompt_dns=false
+        break
     done
     if [ "$mode" = direct ]; then
         printf '%s\n' '按 Enter 只允许服务器本机访问。输入 IPv4 或域名监听所有网卡，输入 lan 绑定指定网卡。' >&2
@@ -999,6 +1088,7 @@ report_entry() {
                         '没有 HTTPS 反代时，打开菜单选 c → 1 改为受限 HTTP 直连、c → 3 配置独立 HTTPS，或 c → 4 使用 Funnel。' \
                         '修改入口保留账号和节点，无需重装。' >&2
                 elif [ "$1" = tls ]; then
+                    if [ "${acme:-$previous_acme}" = cloudflare ] && ! cloudflare_port_supported "$port"; then cloudflare_port_hint "$port"; fi
                     printf '独立 HTTPS 监听 TCP %s。请核对域名解析和入站规则，选 e 检查证书、续期和热加载。\n' "$port" >&2
                 else
                     printf '%s\n' '请检查 tailscale funnel status、DNS 和设备授权。' >&2
@@ -1274,6 +1364,9 @@ if [ "$mode" = tls ]; then
 fi
 valid_port "$https_port" || fail '浏览器 HTTPS 端口必须为 1 到 65535 的整数。'
 choose_port
+if [ "$acme" = cloudflare ] && { [ "$mode" = tls ] || [ "$port_only" = true ]; } && [ "$restore_entry" = false ]; then
+    review_cloudflare_port
+fi
 if [ "$mode" = tls ]; then https_port=$port; fi
 if [ "$mode" = keep ] && [ "$port" != "$previous_port" ]; then
     case "$previous_mode" in

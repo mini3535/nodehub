@@ -1,5 +1,6 @@
 """Exercise the installer without a Docker daemon, a tailnet or network access."""
 import hashlib
+import json
 import os
 import pty
 from pathlib import Path
@@ -7,6 +8,7 @@ import runpy
 import subprocess
 import tempfile
 import unittest
+from urllib.parse import parse_qs, urlsplit
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -667,14 +669,16 @@ esac
         manifest = env.parent / 'compose.yaml'
         before = env.read_bytes()
         current = manifest.read_text()
-        previous = current.replace('nodehub:'+VERSION, 'nodehub:0.1.13')
-        self.assertIn('0.0.0.0:80:9080', previous)
-        manifest.write_text(previous)
-        self.env.update(BINDING='0.0.0.0:18443', LIVE_SECURE='true', LISTEN='80 18443',
-                        IMAGE_REF='ghcr.io/mini3535/nodehub:0.1.13')
-        self.install('--upgrade')
-        self.assertEqual(manifest.read_text(), current)
-        self.assertEqual(env.read_bytes(), before)
+        for previous_version in ('0.1.13', '0.1.14'):
+            with self.subTest(version=previous_version):
+                previous = current.replace('nodehub:'+VERSION, 'nodehub:'+previous_version)
+                self.assertIn('0.0.0.0:80:9080', previous)
+                manifest.write_text(previous)
+                self.env.update(BINDING='0.0.0.0:18443', LIVE_SECURE='true', LISTEN='80 18443',
+                                IMAGE_REF='ghcr.io/mini3535/nodehub:'+previous_version)
+                self.install('--upgrade')
+                self.assertEqual(manifest.read_text(), current)
+                self.assertEqual(env.read_bytes(), before)
 
     def test_upgrade_previous_tls_manifest(self):
         env = self.deployment();manifest=env.parent/'compose.yaml'
@@ -710,8 +714,10 @@ esac
 
     def test_auto_offline_dns_menu(self):
         script=self.offline();secret=self.automatic('cloudflare')[-1]
-        out=self.install(script=script,answers='3\npanel.example.org\n1\n1\n2\n3\n1\n'+secret+'\nadmin@example.org\nyes\n18443\n19443',LISTEN='80 443 18443')
-        self.assertIn('[18444]',out)
+        out=self.install(script=script,answers='3\npanel.example.org\n1\n1\n2\n3\nf\n'+secret+'\nadmin@example.org\nyes\n18443\n19443\n',LISTEN='80 443 18443')
+        self.assertIn('[8443]',out)
+        self.assertIn('18443 已被占用',out)
+        self.assertNotIn('permissionGroupKeys',out)
         self.assertIn('https://panel.example.org:19443/',out)
         self.assertIn('ACME_METHOD=cloudflare',(self.root/'nodehub/.env').read_text())
         self.assertNotIn(' pull',(self.root/'docker.trace').read_text())
@@ -736,10 +742,101 @@ esac
         args = self.automatic('cloudflare')
         Path(args[-1]).chmod(0o644)
         self.assertIn('chmod 600', self.install(*args, rc=1))
-        answers = '3\npanel.example.org:18443\n1\n3\n1\n\nadmin@example.org\nyes\n'
+        answers = '3\npanel.example.org:18443\n1\n3\n1\nadmin@example.org\nyes\n\n'
         self.assertIn('已取消', self.install(answers=answers, rc=1))
         self.assertFalse(list(self.root.glob('.nodehub-tls.*')))
         self.assertFalse((self.root/'.env').exists())
+
+    def test_switch_from_dns_to_hosted_https(self):
+        env = self.deployment()
+        for stage in ('', '1\n', '1\n3\n', '1\n3\n1\n'):
+            with self.subTest(stage=stage):
+                out = self.install(answers='c\n3\npanel.example.org:15846\n'+stage+'p\n\n8969', LISTEN='80 443')
+                self.assertIn('沿用 panel.example.org', out)
+                self.assertIn('https://panel.example.org/', out)
+                self.assertIn('http://127.0.0.1:8969', out)
+                self.assertIn('NODEHUB_ENTRY=domain', env.read_text())
+                self.assertIn('NODEHUB_BIND=127.0.0.1', env.read_text())
+                self.assertIn('NODEHUB_HTTPS_PORT=443', env.read_text())
+                self.assertNotIn('15846', env.read_text())
+                self.assertNotIn('ACME_', env.read_text())
+                self.assertNotIn('API_TOKEN', out)
+                self.assertNotIn('订户协议', out)
+                self.assertNotIn('-prepare-dns', (self.root/'docker.trace').read_text())
+                self.assertFalse(list(env.parent.glob('.nodehub-tls.*')))
+
+    def test_cloudflare_template_and_default_port(self):
+        answers = '3\npanel.example.org\n1\n\n1\nadmin@example.org\nyes\n\nAPI_TOKEN=cf-test-value'
+        out = self.install(answers=answers, LISTEN='80 443')
+        self.assertNotIn('凭据文件路径', out)
+        self.assertIn('https://panel.example.org:8443/', out)
+        self.assertIn('资源只选 panel.example.org 所在的区域', out)
+        self.assertIn('不回显', out)
+        self.assertNotIn('默认不支持', out)
+        links = [line for line in out.splitlines() if line.startswith('https://dash.cloudflare.com/')]
+        self.assertEqual(len(links), 1)
+        url = urlsplit(links[0])
+        self.assertEqual((url.scheme, url.netloc, url.path), ('https', 'dash.cloudflare.com', '/'))
+        params = parse_qs(url.query, strict_parsing=True)
+        self.assertEqual(set(params), {'to', 'name', 'permissionGroupKeys'})
+        self.assertEqual(params['to'], ['/:account/api-tokens'])
+        self.assertEqual(params['name'], ['NodeHub DNS'])
+        self.assertEqual(json.loads(params['permissionGroupKeys'][0]),
+                         [{'key':'zone', 'type':'read'}, {'key':'dns', 'type':'edit'}])
+        for name in ('.env', 'docker.trace', 'curl.log'):
+            self.assertNotIn('cf-test-value', out + (self.root/name).read_text())
+        self.assertNotIn('dash.cloudflare.com', (self.root/'curl.log').read_text())
+        self.assertEqual(next(self.root.glob('.nodehub-tls.*/dns.env')).read_text(), 'API_TOKEN=cf-test-value\n')
+
+    def test_cloudflare_explicit_port_and_reuse(self):
+        env = self.deployment()
+        answers = 'c\n3\npanel.example.org:15846\n1\n3\n1\nadmin@example.org\nyes\n\nfixture-cf'
+        out = self.install(answers=answers, LISTEN='80 443')
+        self.assertIn('默认不支持 HTTPS 端口 15846', out)
+        self.assertIn('https://panel.example.org:15846/', out)
+        self.assertNotIn('fixture-cf', out)
+        self.env.update(BINDING='0.0.0.0:15846', LIVE_SECURE='true', LISTEN='80 443 15846')
+        saved = env.read_bytes()
+        self.assertNotIn('API_TOKEN', self.install('--upgrade'))
+        self.assertEqual(saved, env.read_bytes())
+        out = self.install('--diagnose', REMOTE_RC='28', rc=2)
+        self.assertIn('默认不支持 HTTPS 端口 15846', out)
+        out = self.install(answers='a\n15846\n443\n8443')
+        self.assertIn('443 已被占用', out)
+        self.assertIn('https://panel.example.org:8443/', out)
+        self.assertNotIn('API_TOKEN', out)
+        self.assertEqual(len(list(env.parent.glob('.nodehub-tls.*/dns.env'))), 1)
+
+    def test_cloudflare_busy_port_and_invalid_token(self):
+        answers = '3\npanel.example.org\n1\n3\n1\nadmin@example.org\nyes\n\n'
+        out = self.install(answers=answers+'bad value', LISTEN='80 443 8443', rc=1)
+        self.assertIn('[2053]', out)
+        self.assertIn('令牌为空或包含空格', out)
+        self.assertNotIn('bad value', out)
+        self.assertFalse(list(self.root.glob('.nodehub-tls.*')))
+        self.assertFalse((self.root/'.env').exists())
+
+    def test_saved_cloudflare_token_stays_with_same_host(self):
+        env = self.deployment()
+        self.install('--reconfigure', *self.automatic('cloudflare', 'panel.example.org:8443'), LISTEN='80 443')
+        self.env.update(BINDING='0.0.0.0:8443', LIVE_SECURE='true', LISTEN='80 443 8443')
+        out = self.install(answers='c\n3\npanel.example.org:2053\n')
+        self.assertIn('沿用此域名的 Cloudflare 授权', out)
+        self.assertNotIn('API_TOKEN', out)
+        self.assertNotIn('证书联系邮箱', out)
+        self.assertIn('NODEHUB_PORT=2053', env.read_text())
+        self.assertIn('ACME_METHOD=cloudflare', env.read_text())
+        self.assertEqual(len(list(env.parent.glob('.nodehub-tls.*/dns.env'))), 1)
+        self.env.update(BINDING='0.0.0.0:2053', LISTEN='80 443 2053')
+        before = env.read_bytes()
+        out = self.install(answers='c\n3\nother.example.org\nr\nq')
+        self.assertIn('没有可沿用', out)
+        self.assertNotIn('选择证书来源 [r]', out)
+        self.assertEqual(env.read_bytes(), before)
+        out = self.install(answers='e\n6\n\n1\n3\n1\n\nyes\n', rc=1)
+        self.assertIn('已取消', out)
+        self.assertEqual(env.read_bytes(), before)
+        self.assertEqual(len(list(env.parent.glob('.nodehub-tls.*/dns.env'))), 1)
 
     def test_auto_first_failure_recovery(self):
         out = self.install(*self.automatic(), HEALTH_RC='1', rc=1)
